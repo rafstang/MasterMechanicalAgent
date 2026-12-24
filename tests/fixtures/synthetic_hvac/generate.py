@@ -143,6 +143,7 @@ def _in_promo(d: date) -> bool:
 
 
 def _dump(name: str, rows: list[dict[str, Any]]) -> None:
+    """Write synthetic fixture rows. Contact fields are invented, not real PII."""
     path = OUT_DIR / name
     path.write_text(json.dumps(rows, separators=(",", ":"), ensure_ascii=True) + "\n")
 
