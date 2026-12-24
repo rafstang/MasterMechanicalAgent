@@ -39,6 +39,7 @@ from src.agents.MasterMechanicalAgent.bigquery_config import (
 )
 from src.agents.MasterMechanicalAgent.file_parsing import SummarizeSpreadsheetTool
 from src.agents.MasterMechanicalAgent.hcp.confirmation import validate_apply_allowed
+from src.agents.MasterMechanicalAgent.model_config import get_agent_model
 from src.agents.MasterMechanicalAgent.subagents.hcp_records_agent import hcp_records_agent
 
 logger = logging.getLogger(__name__)
@@ -603,9 +604,9 @@ def _instruction_with_session_identity(ctx: ReadonlyContext) -> str:
 
 root_agent = LlmAgent(
     name="master_mechanical_agent",
-    # Intentional flash-lite model for cost/latency; lite models can emit function_call-only
-    # turns with empty assistant text in some ADK UIs — switch to a non-lite Flash if that occurs.
-    model="gemini-3.1-flash-lite-preview",
+    # Intentional flash-lite default for cost/latency; override with AGENT_MODEL.
+    # Lite models can emit function_call-only turns with empty assistant text in some ADK UIs.
+    model=get_agent_model(),
     description=(
         "HVAC and business assistant for Master Mechanical: technical HVAC help plus read-only "
         "BigQuery insights on customers, jobs, employees, and receivables (balances owed, past due) "

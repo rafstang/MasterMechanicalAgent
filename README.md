@@ -28,6 +28,7 @@ Configure via environment variables or a `.env` file in `src/agents/MasterMechan
 | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | Required for the Gemini model. The agent also checks `GOOGLE_GENAI_API_KEY` and copies it to `GOOGLE_API_KEY` if set. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a GCP service account key JSON for BigQuery. If unset, application default credentials are used. |
 | `GOOGLE_CLOUD_PROJECT` | Optional. GCP project id for BigQuery tools (default `mastermechanical`). |
+| `AGENT_MODEL` | Optional. Gemini model id for the root agent and HouseCall Pro subagent (default `gemini-3.1-flash-lite-preview`). |
 | `AGENT_TIMEZONE` | Optional. IANA timezone for the **current date/time** line appended to agent instructions (default `America/Phoenix`). Example: `UTC`. |
 | `MASTER_MECHANICAL_OWNER_EMAIL` | Optional. If set to the signed-in user’s email (AG-UI / Auth.js), the assistant uses owner-oriented framing; if unset, no account is treated as the owner. |
 | `HOUSECALL_PRO_API_KEY` | Required for **HouseCall Pro record updates** (field technicians updating customer/job info). MAX-plan API key; kept server-side only. BigQuery reads work without it. |
@@ -39,7 +40,7 @@ See [`.env.example`](.env.example) for a full list including frontend variables.
 
 On **Cloud Run**, BigQuery calls use the service’s **runtime service account** (unless you set a custom one), typically `PROJECT_NUMBER-compute@developer.gserviceaccount.com`. Grant that identity **`roles/bigquery.jobUser`** on the project and read access to the dataset (for example **`roles/bigquery.dataViewer`** on `dev_Master_Mechanical` or the project). Without job + data access, queries can fail or appear to hang.
 
-This project intentionally uses **`gemini-3.1-flash-lite-preview`** for lower cost and latency. Lite models can occasionally return **function_call-only** turns with empty assistant text in some ADK UIs. If you see that in Cloud Logging (`non-text parts in the response: ['function_call']`), switch the `model` in [`agent.py`](src/agents/MasterMechanicalAgent/agent.py) to a non-lite Flash-family model (for example `gemini-3-flash-preview`).
+This project defaults to **`gemini-3.1-flash-lite-preview`** for lower cost and latency. Override with the `AGENT_MODEL` environment variable. Lite models can occasionally return **function_call-only** turns with empty assistant text in some ADK UIs. If you see that in Cloud Logging (`non-text parts in the response: ['function_call']`), set `AGENT_MODEL` to a non-lite Flash-family model (for example `gemini-3-flash-preview`).
 
 ## Run locally
 

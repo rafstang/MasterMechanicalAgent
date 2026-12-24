@@ -118,7 +118,7 @@ src/agents/
         └── hcp_records_agent.py  # field-tech customer/job update specialist
 ```
 
-- **`agent.py`**: Defines `root_agent` — model (`gemini-3.1-flash-lite-preview`, intentional flash-lite for cost/latency; see README if tool UI shows empty text), **`BigQueryToolset`** with **`WriteMode.BLOCKED`**, **`load_artifacts`**, **`summarize_spreadsheet`**, **`AgentTool(hcp_records_agent)`**, filtered BigQuery tools, and lifecycle callbacks that maintain **`run_status`** in session state for UI feedback.
+- **`agent.py`**: Defines `root_agent` — model from `AGENT_MODEL` (default `gemini-3.1-flash-lite-preview`, intentional flash-lite for cost/latency; see README if tool UI shows empty text), **`BigQueryToolset`** with **`WriteMode.BLOCKED`** (credentials loaded lazily on first BigQuery use), **`load_artifacts`**, **`summarize_spreadsheet`**, **`AgentTool(hcp_records_agent)`**, filtered BigQuery tools, and lifecycle callbacks that maintain **`run_status`** in session state for UI feedback.
 - **`ag_ui_app.py`**: Wraps `root_agent` in an ADK **`App`** with **`SaveFilesAsArtifactsPlugin`**, then **`ADKAgent.from_app`** with in-memory ADK services, streaming options, and FastAPI endpoint registration via **`add_adk_fastapi_endpoint`**.
 
 ---
