@@ -9,7 +9,7 @@ multi-period two-group panel; uncertainty comes from a cluster/block bootstrap.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Literal
 
@@ -414,6 +414,7 @@ def estimate_its(
     ci_method: str = "hac",
     n_bootstrap: int = DEFAULT_BOOTSTRAP_REPS,
     seed: int = DEFAULT_BOOTSTRAP_SEED,
+    run_diagnostics: bool = True,
 ) -> CausalResult:
     """Segmented-regression ITS with Fourier seasonality and HAC or bootstrap CIs."""
     panel = align_weekly_series(weeks, values)
@@ -491,7 +492,7 @@ def estimate_its(
         )
     diagnostics = CausalDiagnostics(hac_lag=hac_lag, n_bootstrap=n_boot_used)
     lift = _relative_lift(effect, post_cf_mean)
-    return CausalResult(
+    result = CausalResult(
         method=METHOD_ITS,
         effect_estimate=round(effect, 6),
         relative_lift_pct=None if lift is None else round(lift, 4),
@@ -508,6 +509,18 @@ def estimate_its(
         intervention_end=end.isoformat() if end is not None else None,
         standard_error=round(se, 6),
         series=series,
+    )
+    if not run_diagnostics:
+        return result
+    return attach_diagnostics(
+        result,
+        weeks=kept_weeks,
+        values=y,
+        intervention_date=start,
+        intervention_end=end,
+        include_seasonality=include_seasonality,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
     )
 
 
@@ -624,6 +637,7 @@ def estimate_did(
     design: str = "panel",
     n_bootstrap: int = DEFAULT_BOOTSTRAP_REPS,
     seed: int = DEFAULT_BOOTSTRAP_SEED,
+    run_diagnostics: bool = True,
 ) -> CausalResult:
     """2x2 or multi-period DiD with cluster/block bootstrap confidence intervals."""
     start = parse_iso_date(intervention_date, "intervention_date")
@@ -683,7 +697,7 @@ def estimate_did(
         )
     )
     lift = _relative_lift(effect, baseline)
-    return CausalResult(
+    result = CausalResult(
         method=method,
         effect_estimate=round(float(effect), 6),
         relative_lift_pct=None if lift is None else round(float(lift), 4),
@@ -703,3 +717,320 @@ def estimate_did(
         standard_error=round(se, 6),
         series=series,
     )
+    if not run_diagnostics:
+        return result
+    return attach_diagnostics(
+        result,
+        weeks=kept_weeks,
+        values=treated_k,
+        control_values=control_k,
+        intervention_date=start,
+        intervention_end=end,
+        include_seasonality=True,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
+        did_design="2x2" if method == METHOD_DID_2X2 else "panel",
+    )
+
+
+def _pre_period_slice(
+    weeks: Sequence[date],
+    values: FloatArray,
+    intervention_date: date,
+    control_values: FloatArray | None = None,
+) -> tuple[tuple[date, ...], FloatArray, FloatArray | None]:
+    start_week = week_start(intervention_date)
+    pre_weeks = tuple(week for week in weeks if week < start_week)
+    pre_values = np.asarray(
+        [values[idx] for idx, week in enumerate(weeks) if week < start_week],
+        dtype=np.float64,
+    )
+    pre_control = None
+    if control_values is not None:
+        pre_control = np.asarray(
+            [control_values[idx] for idx, week in enumerate(weeks) if week < start_week],
+            dtype=np.float64,
+        )
+    return pre_weeks, pre_values, pre_control
+
+
+def check_parallel_trends(
+    weeks: Sequence[date | str],
+    treated_values: Sequence[float],
+    control_values: Sequence[float],
+    intervention_date: date | str,
+) -> tuple[float | None, bool | None, str | None]:
+    """Test whether the treated-minus-control gap is flat before the intervention."""
+    start = parse_iso_date(intervention_date, "intervention_date")
+    aligned_weeks, treated, control = _align_cohorts(
+        weeks, treated_values, weeks, control_values
+    )
+    pre_weeks, pre_treated, pre_control = _pre_period_slice(
+        aligned_weeks, treated, start, control
+    )
+    if pre_control is None or len(pre_weeks) < MIN_PRE_PERIODS_FIT:
+        return None, None, "Pre-trend check skipped: fewer than 3 pre-intervention weeks."
+    gap = pre_treated - pre_control
+    time_index = np.arange(gap.shape[0], dtype=np.float64)
+    design = np.column_stack([np.ones(gap.shape[0], dtype=np.float64), time_index])
+    try:
+        coef, stderr, _resid, _lag = ols_hac(design, gap)
+    except CausalError as exc:
+        return None, None, f"Pre-trend check skipped: {exc}"
+    slope = float(coef[1])
+    se = float(stderr[1])
+    dof = max(int(gap.shape[0]) - 2, 1)
+    p_value = _two_sided_p_value(slope, se, dof)
+    diverged = bool(p_value < PRETREND_ALPHA)
+    note = (
+        f"Pre-trend slope p-value is {p_value:.3f} "
+        f"({'diverged' if diverged else 'consistent with parallel trends'})."
+    )
+    return round(p_value, 6), diverged, note
+
+
+def _placebo_date(pre_weeks: Sequence[date]) -> date | None:
+    if len(pre_weeks) < MIN_PRE_PERIODS_FIT + MIN_POST_PERIODS_FIT:
+        return None
+    split = max(MIN_PRE_PERIODS_FIT, len(pre_weeks) // 2)
+    split = min(split, len(pre_weeks) - MIN_POST_PERIODS_FIT)
+    if split < MIN_PRE_PERIODS_FIT:
+        return None
+    return pre_weeks[split]
+
+
+def run_in_time_placebo(
+    weeks: Sequence[date | str],
+    values: Sequence[float],
+    intervention_date: date | str,
+    *,
+    control_values: Sequence[float] | None = None,
+    metric: str = "",
+    did_design: str = "panel",
+    n_bootstrap: int = DEFAULT_BOOTSTRAP_REPS,
+    seed: int = DEFAULT_BOOTSTRAP_SEED,
+) -> tuple[float | None, float | None, bool | None, str | None, str | None]:
+    """Re-estimate the effect at a fake date inside the pre-period."""
+    start = parse_iso_date(intervention_date, "intervention_date")
+    parsed_weeks = tuple(parse_week(week) for week in weeks)
+    y = np.asarray(values, dtype=np.float64)
+    control = (
+        None if control_values is None else np.asarray(control_values, dtype=np.float64)
+    )
+    pre_weeks, pre_values, pre_control = _pre_period_slice(
+        parsed_weeks, y, start, control
+    )
+    placebo_day = _placebo_date(pre_weeks)
+    if placebo_day is None:
+        return None, None, None, None, (
+            "In-time placebo skipped: the pre-period is too short to hold a fake intervention."
+        )
+    try:
+        if pre_control is None:
+            placebo = estimate_its(
+                pre_weeks,
+                pre_values.tolist(),
+                placebo_day,
+                metric=metric,
+                n_bootstrap=min(n_bootstrap, 199),
+                seed=seed,
+                run_diagnostics=False,
+            )
+        else:
+            placebo = estimate_did(
+                pre_weeks,
+                pre_values.tolist(),
+                pre_weeks,
+                pre_control.tolist(),
+                placebo_day,
+                metric=metric,
+                design=did_design,
+                n_bootstrap=min(n_bootstrap, 199),
+                seed=seed,
+                run_diagnostics=False,
+            )
+    except CausalError as exc:
+        return None, None, None, placebo_day.isoformat(), f"In-time placebo skipped: {exc}"
+    flagged = bool(
+        placebo.p_value < PLACEBO_ALPHA
+        and (placebo.ci_95_low > 0.0 or placebo.ci_95_high < 0.0)
+    )
+    note = (
+        f"In-time placebo at {placebo_day.isoformat()} estimated "
+        f"{placebo.effect_estimate:.4f} (p={placebo.p_value:.3f})."
+    )
+    return (
+        placebo.effect_estimate,
+        placebo.p_value,
+        flagged,
+        placebo_day.isoformat(),
+        note,
+    )
+
+
+def assess_seasonal_confounding(
+    weeks: Sequence[date],
+    values: FloatArray,
+    intervention_date: date,
+    *,
+    include_seasonality: bool = True,
+) -> tuple[bool | None, float | None, str | None]:
+    """Flag when a pre-period seasonal forecast already explains the post shift."""
+    start_week = week_start(intervention_date)
+    pre_mask = np.asarray([week < start_week for week in weeks], dtype=bool)
+    post_mask = ~pre_mask
+    if int(pre_mask.sum()) < 8 or int(post_mask.sum()) < 2:
+        return None, None, None
+    pre_y = values[pre_mask]
+    post_y = values[post_mask]
+    observed_change = float(np.mean(post_y) - np.mean(pre_y))
+    n_pre = int(pre_y.shape[0])
+    time_index = np.arange(n_pre, dtype=np.float64)
+    harmonics = _n_harmonics(n_pre, 2) if include_seasonality else 0
+    columns: list[FloatArray] = [np.ones(n_pre, dtype=np.float64), time_index]
+    columns.extend(_fourier_columns(time_index, harmonics))
+    design = np.column_stack(columns)
+    try:
+        coef, *_ = np.linalg.lstsq(design, pre_y, rcond=None)
+    except np.linalg.LinAlgError:
+        return None, None, None
+    future_t = np.arange(n_pre, n_pre + int(post_mask.sum()), dtype=np.float64)
+    future_cols: list[FloatArray] = [
+        np.ones(future_t.shape[0], dtype=np.float64),
+        future_t,
+    ]
+    future_cols.extend(_fourier_columns(future_t, harmonics))
+    forecast = np.column_stack(future_cols) @ coef
+    actual_post_mean = float(np.mean(post_y))
+    forecast_post_mean = float(np.mean(forecast))
+    unexplained = actual_post_mean - forecast_post_mean
+    denom = max(abs(observed_change), 1e-9)
+    explained_share = 1.0 - min(abs(unexplained) / denom, 1.0)
+    residual_scale = float(np.std(pre_y, ddof=1)) if n_pre > 1 else 0.0
+    material_shift = abs(observed_change) >= max(0.75 * residual_scale, 0.5)
+    # Seasonality is a concern when the pre-period forecast already lands near
+    # the observed post mean, so little of the shift remains after seasonal adjustment.
+    risk = bool(
+        material_shift
+        and abs(observed_change) > 1e-9
+        and abs(unexplained) <= 0.5 * abs(observed_change)
+    )
+    note = None
+    if risk:
+        note = (
+            "Seasonal confounding risk: a pre-period seasonal forecast already accounts "
+            f"for {explained_share:.0%} of the observed pre/post shift."
+        )
+    return risk, round(float(explained_share), 4), note
+
+
+def small_sample_caveats(pre_periods: int, post_periods: int) -> list[str]:
+    caveats: list[str] = []
+    if pre_periods < SMALL_PRE_PERIODS:
+        caveats.append(
+            f"Small sample: only {pre_periods} pre-intervention period(s) "
+            f"(fewer than {SMALL_PRE_PERIODS}); confidence intervals are fragile."
+        )
+    if post_periods < SMALL_POST_PERIODS:
+        caveats.append(
+            f"Small sample: only {post_periods} post-intervention period(s) "
+            f"(fewer than {SMALL_POST_PERIODS}); the estimated effect may be unstable."
+        )
+    return caveats
+
+
+def attach_diagnostics(
+    result: CausalResult,
+    *,
+    weeks: Sequence[date],
+    values: FloatArray,
+    intervention_date: date,
+    intervention_end: date | None,
+    include_seasonality: bool,
+    n_bootstrap: int,
+    seed: int,
+    control_values: FloatArray | None = None,
+    did_design: str = "panel",
+) -> CausalResult:
+    """Attach pre-trend, placebo, seasonal, and small-sample guardrails."""
+    caveats = list(result.caveats)
+    notes: list[str] = []
+    if intervention_end is not None:
+        notes.append(
+            f"Analysis window ends on {intervention_end.isoformat()} "
+            "(temporary intervention)."
+        )
+    caveats.extend(small_sample_caveats(result.pre_periods, result.post_periods))
+
+    pre_trend_p: float | None = None
+    pre_trend_diverged: bool | None = None
+    if control_values is not None:
+        pre_trend_p, pre_trend_diverged, pre_note = check_parallel_trends(
+            weeks,
+            values.tolist(),
+            control_values.tolist(),
+            intervention_date,
+        )
+        if pre_note:
+            notes.append(pre_note)
+        if pre_trend_diverged:
+            p_txt = "NA" if pre_trend_p is None else f"{pre_trend_p:.3f}"
+            caveats.append(
+                "Pre-trends diverge: the treated-control gap is not flat before the "
+                f"intervention (p={p_txt} < {PRETREND_ALPHA:.2f}). "
+                "The parallel-trends assumption is questionable."
+            )
+
+    placebo_effect, placebo_p, placebo_flagged, placebo_date, placebo_note = (
+        run_in_time_placebo(
+            weeks,
+            values.tolist(),
+            intervention_date,
+            control_values=None if control_values is None else control_values.tolist(),
+            metric=result.metric,
+            did_design=did_design,
+            n_bootstrap=n_bootstrap,
+            seed=seed,
+        )
+    )
+    if placebo_note:
+        notes.append(placebo_note)
+    if placebo_flagged:
+        p_txt = "NA" if placebo_p is None else f"{placebo_p:.3f}"
+        caveats.append(
+            "In-time placebo flagged a false positive: shifting the intervention date "
+            f"back to {placebo_date} still produced a statistically detectable effect "
+            f"(p={p_txt}). Treat the headline estimate with caution."
+        )
+
+    seasonal_series = values if control_values is None else values - control_values
+    seasonal_risk, seasonal_share, seasonal_note = assess_seasonal_confounding(
+        weeks,
+        seasonal_series,
+        intervention_date,
+        include_seasonality=include_seasonality,
+    )
+    if seasonal_note:
+        caveats.append(seasonal_note)
+        notes.append(seasonal_note)
+    elif seasonal_risk is False and result.post_periods < 8:
+        caveats.append(
+            "The post window is shorter than 8 weeks; seasonal HVAC demand could still "
+            "confound a short before/after comparison."
+        )
+
+    diagnostics = CausalDiagnostics(
+        pre_trend_p_value=pre_trend_p,
+        pre_trend_diverged=pre_trend_diverged,
+        placebo_effect=placebo_effect,
+        placebo_p_value=placebo_p,
+        placebo_flagged=placebo_flagged,
+        placebo_intervention_date=placebo_date,
+        seasonal_confounding_risk=seasonal_risk,
+        seasonal_explained_share=seasonal_share,
+        hac_lag=result.diagnostics.hac_lag,
+        n_bootstrap=result.diagnostics.n_bootstrap,
+        notes=tuple(notes),
+    )
+    unique_caveats = tuple(dict.fromkeys(caveats))
+    return replace(result, diagnostics=diagnostics, caveats=unique_caveats)
