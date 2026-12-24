@@ -40,6 +40,8 @@ ignore = ["E501"]
 # E402/I001: dotenv must load before ADK imports. S608: instruction text embeds
 # example SQL with a constant dataset ref; it is not executed as a query.
 "src/agents/MasterMechanicalAgent/agent.py" = ["E402", "I001", "S608"]
+# S608: templates interpolate the validated dataset ref constant only.
+"src/agents/MasterMechanicalAgent/analytics/sql_templates.py" = ["S608"]
 # S101: pytest asserts. S106: dummy confirmation tokens in unit tests.
 # S608: tests assemble SQL from constant dataset identifiers.
 "tests/**" = ["I001", "S101", "S106", "S608"]
