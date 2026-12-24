@@ -198,8 +198,15 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 
-# ADK local session state
+# ADK local session state (any package directory)
 .adk/
+**/.adk/
+*.db
+*.db-journal
+
+# Playwright MCP snapshots
+.playwright-mcp/
+**/.playwright-mcp/
 
 # Cursor
 #  Cursor is an AI-powered code editor. `.cursorignore` specifies files/directories to
