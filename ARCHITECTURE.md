@@ -114,6 +114,7 @@ src/agents/
     ├── file_parsing.py      # CSV/Excel summarization tool for attachments
     ├── ag_ui_app.py         # FastAPI + ADK App (SaveFilesAsArtifactsPlugin) for AG-UI / CopilotKit
     ├── hcp/                 # HouseCall Pro client, allowlists, confirmation, tools
+    ├── analytics/           # SQL guard, aggregate templates, fixture/BigQuery data sources
     └── subagents/
         └── hcp_records_agent.py  # field-tech customer/job update specialist
 ```
@@ -129,6 +130,7 @@ src/agents/
 - **Access pattern**: ADK’s BigQuery integration; credentials via **`GOOGLE_APPLICATION_CREDENTIALS`** (service account JSON) or **Application Default Credentials** (e.g. Cloud Run service account).
 - **Write policy**: `BigQueryToolConfig(write_mode=WriteMode.BLOCKED)` — tools are read-only from the agent’s perspective.
 - **Domain tables** (non-exhaustive; see `agent.py` for the instruction cheat sheet): `customers`, `jobs`, `job_invoices`, `job_appointments`, `employees`, `tags`, `checklists`, `sync_metadata`. Staging tables (`*_staging`) are instructed to be ignored unless explicitly requested.
+- **Analytics layer** ([`src/agents/MasterMechanicalAgent/analytics/`](src/agents/MasterMechanicalAgent/analytics/)): `sql_guard.py` enforces SELECT/WITH-only queries against the allowlisted production tables, rejects staging tables and DML/DDL, and applies LIMIT plus `maximum_bytes_billed` caps. `sql_templates.py` holds parameterized aggregate queries (weekly job volume, revenue in dollars, receivables aging, technician turnaround) that return no PII columns. `data_source.py` exposes one `AnalyticsDataSource` interface with `BigQueryAnalyticsDataSource` (lazy credentials from `bigquery_config.py`) and `FixtureAnalyticsDataSource` (deterministic aggregates from [`tests/fixtures/synthetic_hvac/`](tests/fixtures/synthetic_hvac/) with zero GCP credentials).
 
 **Supporting script**: [`scripts/export_bigquery_schema_for_agent.py`](scripts/export_bigquery_schema_for_agent.py) can dump schema (and optional samples) to Markdown to refresh documentation or prompt context.
 
@@ -219,8 +221,8 @@ flowchart LR
 
 ## Testing and quality gates
 
-- **Python**: [`tests/test_agent.py`](tests/test_agent.py), [`tests/test_file_parsing.py`](tests/test_file_parsing.py), [`tests/test_ag_ui_app.py`](tests/test_ag_ui_app.py), [`tests/test_multimodal_messages.py`](tests/test_multimodal_messages.py), [`tests/test_hcp_allowlist.py`](tests/test_hcp_allowlist.py), [`tests/test_hcp_tools.py`](tests/test_hcp_tools.py), [`tests/test_hcp_subagent.py`](tests/test_hcp_subagent.py) — agent configuration, attachment parsing, AG-UI identity/invoker middleware, multimodal message shapes, model error callbacks, and HouseCall Pro allowlist/confirmation wiring.
-- **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `pytest`, `ruff`, and frontend `lint` + `build`.
+- **Python**: [`tests/test_agent.py`](tests/test_agent.py), [`tests/test_file_parsing.py`](tests/test_file_parsing.py), [`tests/test_ag_ui_app.py`](tests/test_ag_ui_app.py), [`tests/test_multimodal_messages.py`](tests/test_multimodal_messages.py), [`tests/test_hcp_allowlist.py`](tests/test_hcp_allowlist.py), [`tests/test_hcp_tools.py`](tests/test_hcp_tools.py), [`tests/test_hcp_subagent.py`](tests/test_hcp_subagent.py), [`tests/test_sql_guard.py`](tests/test_sql_guard.py), [`tests/test_analytics_data_layer.py`](tests/test_analytics_data_layer.py) — agent configuration, attachment parsing, AG-UI identity/invoker middleware, multimodal message shapes, model error callbacks, HouseCall Pro allowlist/confirmation wiring, and the governed analytics data layer.
+- **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `ruff`, `mypy`, `pytest`, and frontend `lint` + `build`. Security workflows add gitleaks, dependency audits, and CodeQL.
 - **E2E UI**: Documented in [`.cursor/rules/playwright-mcp-testing.mdc`](.cursor/rules/playwright-mcp-testing.mdc) — browser verification via Playwright MCP (not an npm Playwright suite in-repo by default).
 
 Environment variables are documented in [`README.md`](README.md) and [`.env.example`](.env.example).
