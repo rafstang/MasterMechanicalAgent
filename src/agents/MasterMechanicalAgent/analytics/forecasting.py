@@ -80,6 +80,53 @@ class ForecastResult:
 
 
 @dataclass(frozen=True)
+class AccuracyMetrics:
+    """Point-forecast error and empirical interval coverage."""
+
+    mape: float | None
+    smape: float
+    mae: float
+    coverage_80: float
+    coverage_95: float
+    n_forecasts: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class BacktestResult:
+    """Rolling-origin comparison against a seasonal-naive baseline."""
+
+    metric: str
+    method: str
+    baseline_method: str
+    horizon_weeks: int
+    n_origins: int
+    model: AccuracyMetrics
+    baseline: AccuracyMetrics
+    skill_score: float | None
+    mape_reduction_pct: float | None
+    smape_reduction_pct: float | None
+    caveats: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "metric": self.metric,
+            "method": self.method,
+            "baseline_method": self.baseline_method,
+            "horizon_weeks": self.horizon_weeks,
+            "n_origins": self.n_origins,
+            "model": self.model.to_dict(),
+            "baseline": self.baseline.to_dict(),
+            "skill_score": self.skill_score,
+            "mape_reduction_pct": self.mape_reduction_pct,
+            "smape_reduction_pct": self.smape_reduction_pct,
+            "caveats": list(self.caveats),
+        }
+
+
+@dataclass(frozen=True)
 class WeeklySeries:
     """Complete Monday-start weekly series with gap filling applied."""
 
@@ -361,4 +408,278 @@ def forecast_weekly(
         caveats=unique_caveats,
         history_start=series.weeks[0].isoformat(),
         history_end=series.weeks[-1].isoformat(),
+    )
+
+
+def _mape(actual: FloatArray, predicted: FloatArray) -> float | None:
+    mask = np.abs(actual) > 1e-9
+    if not np.any(mask):
+        return None
+    return float(np.mean(np.abs(actual[mask] - predicted[mask]) / np.abs(actual[mask])))
+
+
+def _smape(actual: FloatArray, predicted: FloatArray) -> float:
+    denom = np.abs(actual) + np.abs(predicted)
+    scores = np.zeros_like(denom)
+    nonzero = denom > 1e-9
+    scores[nonzero] = 2.0 * np.abs(actual[nonzero] - predicted[nonzero]) / denom[nonzero]
+    return float(np.mean(scores)) if scores.size else 0.0
+
+
+def _mae(actual: FloatArray, predicted: FloatArray) -> float:
+    if actual.size == 0:
+        return 0.0
+    return float(np.mean(np.abs(actual - predicted)))
+
+
+def _coverage(actual: FloatArray, lower: FloatArray, upper: FloatArray) -> float:
+    if actual.size == 0:
+        return 0.0
+    inside = (actual >= lower) & (actual <= upper)
+    return float(np.mean(inside.astype(np.float64)))
+
+
+def _pct_reduction(baseline: float | None, model: float | None) -> float | None:
+    if baseline is None or model is None or baseline <= 1e-12:
+        return None
+    return float(100.0 * (baseline - model) / baseline)
+
+
+def seasonal_naive_forecast(
+    weeks: Sequence[date | str],
+    values: Sequence[float],
+    *,
+    horizon_weeks: int = 4,
+    metric: str = "job_volume",
+) -> ForecastResult:
+    """Same-week-last-year forecast, with a last-4-week mean fallback."""
+    horizon = validate_horizon(horizon_weeks)
+    series = align_weekly_series(weeks, values)
+    y = series.values
+    n_obs = int(y.shape[0])
+    caveats = list(series.caveats)
+    use_seasonal = n_obs >= SEASONAL_PERIOD_WEEKS
+    method = "seasonal_naive" if use_seasonal else "last_4_week_mean"
+    if not use_seasonal:
+        caveats.append(
+            "Seasonal-naive baseline fell back to the last-4-week mean because "
+            f"history has {n_obs} weeks (< {SEASONAL_PERIOD_WEEKS})."
+        )
+
+    if use_seasonal:
+        seasonal_errors = y[SEASONAL_PERIOD_WEEKS:] - y[:-SEASONAL_PERIOD_WEEKS]
+    else:
+        window = min(4, n_obs)
+        if n_obs > window:
+            seasonal_errors = y[window:] - float(np.mean(y[-window:]))
+        else:
+            seasonal_errors = y - float(np.mean(y))
+    if seasonal_errors.size > 1:
+        sigma = float(np.std(seasonal_errors, ddof=1))
+        dof = max(int(seasonal_errors.size) - 1, 1)
+    else:
+        sigma = (
+            float(np.std(y, ddof=1))
+            if n_obs > 1
+            else max(abs(float(np.mean(y))) * 0.25, 1.0)
+        )
+        dof = max(n_obs - 1, 1)
+    t_80 = float(student_t.ppf(0.90, dof))
+    t_95 = float(student_t.ppf(0.975, dof))
+    last_week = series.weeks[-1]
+    fallback_level = float(np.mean(y[-min(4, n_obs) :]))
+    points: list[ForecastPoint] = []
+    for step in range(1, horizon + 1):
+        if use_seasonal:
+            seasonal_index = n_obs - SEASONAL_PERIOD_WEEKS + step - 1
+            if 0 <= seasonal_index < n_obs:
+                yhat = float(y[seasonal_index])
+            else:
+                yhat = fallback_level
+        else:
+            yhat = fallback_level
+        se = sigma * float(np.sqrt(1.0 + 0.08 * (step - 1)))
+        raw = _clamp_interval(
+            yhat,
+            yhat - t_80 * se,
+            yhat + t_80 * se,
+            yhat - t_95 * se,
+            yhat + t_95 * se,
+        )
+        forecast_date = last_week + timedelta(days=7 * step)
+        points.append(
+            ForecastPoint(
+                date=forecast_date.isoformat(),
+                point=raw.point,
+                lo_80=raw.lo_80,
+                hi_80=raw.hi_80,
+                lo_95=raw.lo_95,
+                hi_95=raw.hi_95,
+            )
+        )
+    unique_caveats = tuple(dict.fromkeys(caveats))
+    return ForecastResult(
+        metric=metric,
+        method=method,
+        horizon_weeks=horizon,
+        sample_size_weeks=n_obs,
+        forecasts=tuple(points),
+        caveats=unique_caveats,
+        history_start=series.weeks[0].isoformat(),
+        history_end=series.weeks[-1].isoformat(),
+    )
+
+
+def _metrics_from_rolls(
+    actual: list[float],
+    predicted: list[float],
+    lo_80: list[float],
+    hi_80: list[float],
+    lo_95: list[float],
+    hi_95: list[float],
+) -> AccuracyMetrics:
+    y = np.asarray(actual, dtype=np.float64)
+    yhat = np.asarray(predicted, dtype=np.float64)
+    return AccuracyMetrics(
+        mape=_mape(y, yhat),
+        smape=_smape(y, yhat),
+        mae=_mae(y, yhat),
+        coverage_80=_coverage(
+            y, np.asarray(lo_80, dtype=np.float64), np.asarray(hi_80, dtype=np.float64)
+        ),
+        coverage_95=_coverage(
+            y, np.asarray(lo_95, dtype=np.float64), np.asarray(hi_95, dtype=np.float64)
+        ),
+        n_forecasts=int(y.size),
+    )
+
+
+def backtest_weekly(
+    weeks: Sequence[date | str],
+    values: Sequence[float],
+    *,
+    horizon_weeks: int = 4,
+    metric: str = "job_volume",
+    min_train_weeks: int | None = None,
+    step: int = 1,
+) -> BacktestResult:
+    """Rolling-origin backtest of the seasonal model versus seasonal naive."""
+    horizon = validate_horizon(horizon_weeks)
+    series = align_weekly_series(weeks, values)
+    y = series.values
+    week_list = list(series.weeks)
+    n_obs = int(y.shape[0])
+    caveats = list(series.caveats)
+
+    if n_obs < SHORT_HISTORY_WEEKS:
+        caveats.append(
+            f"History has {n_obs} weeks (< {SHORT_HISTORY_WEEKS}); "
+            "seasonal backtesting is degraded and uses a short training window."
+        )
+        default_train = max(MIN_WEEKS_FOR_TREND, n_obs - horizon)
+    elif n_obs < FULL_SEASONAL_HISTORY_WEEKS:
+        caveats.append(
+            f"History has {n_obs} weeks (< {FULL_SEASONAL_HISTORY_WEEKS}); "
+            "full seasonal-naive comparison is limited because a complete extra "
+            "year of holdout weeks is unavailable."
+        )
+        default_train = SHORT_HISTORY_WEEKS
+    else:
+        default_train = max(FULL_SEASONAL_HISTORY_WEEKS - horizon, SEASONAL_PERIOD_WEEKS)
+
+    train0 = min_train_weeks if min_train_weeks is not None else default_train
+    train0 = max(MIN_WEEKS_FOR_TREND, min(train0, n_obs - horizon))
+    if n_obs <= horizon + MIN_WEEKS_FOR_TREND - 1 or train0 < MIN_WEEKS_FOR_TREND:
+        caveats.append(
+            "Not enough history to run rolling-origin backtesting; "
+            "returning empty accuracy metrics."
+        )
+        empty = AccuracyMetrics(
+            mape=None,
+            smape=0.0,
+            mae=0.0,
+            coverage_80=0.0,
+            coverage_95=0.0,
+            n_forecasts=0,
+        )
+        return BacktestResult(
+            metric=metric,
+            method=METHOD_SEASONAL_TREND,
+            baseline_method="seasonal_naive",
+            horizon_weeks=horizon,
+            n_origins=0,
+            model=empty,
+            baseline=empty,
+            skill_score=None,
+            mape_reduction_pct=None,
+            smape_reduction_pct=None,
+            caveats=tuple(dict.fromkeys(caveats)),
+        )
+
+    model_actual: list[float] = []
+    model_pred: list[float] = []
+    model_lo80: list[float] = []
+    model_hi80: list[float] = []
+    model_lo95: list[float] = []
+    model_hi95: list[float] = []
+    base_pred: list[float] = []
+    base_lo80: list[float] = []
+    base_hi80: list[float] = []
+    base_lo95: list[float] = []
+    base_hi95: list[float] = []
+    origins = 0
+    last_origin = n_obs - horizon
+    for origin in range(train0, last_origin + 1, max(step, 1)):
+        train_weeks = week_list[:origin]
+        train_values = y[:origin].tolist()
+        actual_slice = y[origin : origin + horizon]
+        model = forecast_weekly(
+            train_weeks, train_values, horizon_weeks=horizon, metric=metric
+        )
+        baseline = seasonal_naive_forecast(
+            train_weeks, train_values, horizon_weeks=horizon, metric=metric
+        )
+        origins += 1
+        for idx, actual in enumerate(actual_slice.tolist()):
+            model_point = model.forecasts[idx]
+            base_point = baseline.forecasts[idx]
+            model_actual.append(float(actual))
+            model_pred.append(model_point.point)
+            model_lo80.append(model_point.lo_80)
+            model_hi80.append(model_point.hi_80)
+            model_lo95.append(model_point.lo_95)
+            model_hi95.append(model_point.hi_95)
+            base_pred.append(base_point.point)
+            base_lo80.append(base_point.lo_80)
+            base_hi80.append(base_point.hi_80)
+            base_lo95.append(base_point.lo_95)
+            base_hi95.append(base_point.hi_95)
+
+    model_metrics = _metrics_from_rolls(
+        model_actual, model_pred, model_lo80, model_hi80, model_lo95, model_hi95
+    )
+    baseline_metrics = _metrics_from_rolls(
+        model_actual, base_pred, base_lo80, base_hi80, base_lo95, base_hi95
+    )
+    mape_reduction = _pct_reduction(baseline_metrics.mape, model_metrics.mape)
+    smape_reduction = _pct_reduction(baseline_metrics.smape, model_metrics.smape)
+    skill = None if mape_reduction is None else mape_reduction / 100.0
+    method = forecast_weekly(
+        week_list, y.tolist(), horizon_weeks=horizon, metric=metric
+    ).method
+    baseline_method = seasonal_naive_forecast(
+        week_list, y.tolist(), horizon_weeks=horizon, metric=metric
+    ).method
+    return BacktestResult(
+        metric=metric,
+        method=method,
+        baseline_method=baseline_method,
+        horizon_weeks=horizon,
+        n_origins=origins,
+        model=model_metrics,
+        baseline=baseline_metrics,
+        skill_score=skill,
+        mape_reduction_pct=mape_reduction,
+        smape_reduction_pct=smape_reduction,
+        caveats=tuple(dict.fromkeys(caveats)),
     )
