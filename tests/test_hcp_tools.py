@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -54,7 +54,7 @@ def test_validate_apply_requires_matching_token():
 
 def test_validate_apply_rejects_expired_pending():
     ctx = _FakeToolContext({"user_email": "tech@example.com"})
-    expired = datetime.now(timezone.utc) - timedelta(minutes=1)
+    expired = datetime.now(UTC) - timedelta(minutes=1)
     ctx.state[PENDING_HCP_UPDATE_KEY] = {
         "token": "tok",
         "resource_type": "job",

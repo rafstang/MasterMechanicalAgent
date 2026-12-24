@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from google.adk.tools.tool_context import ToolContext
@@ -18,7 +18,7 @@ PENDING_TTL = timedelta(minutes=10)
 
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _parse_iso(value: str) -> datetime | None:
@@ -27,7 +27,7 @@ def _parse_iso(value: str) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
+        return parsed.replace(tzinfo=UTC)
     return parsed
 
 
@@ -80,7 +80,12 @@ def load_pending_update(tool_context: ToolContext) -> dict[str, Any] | None:
 
 
 def clear_pending_update(tool_context: ToolContext) -> None:
-    tool_context.state.pop(PENDING_HCP_UPDATE_KEY, None)
+    state = tool_context.state
+    if isinstance(state, dict):
+        state.pop(PENDING_HCP_UPDATE_KEY, None)
+        return
+    # ADK State supports get/set but not pop/delete.
+    state[PENDING_HCP_UPDATE_KEY] = None
 
 
 def validate_apply_allowed(

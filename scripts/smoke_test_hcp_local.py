@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+_SAFE_PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -20,14 +23,16 @@ async def _bq_sample_ids() -> tuple[str | None, str | None]:
         from google.cloud import bigquery
 
         project = os.getenv("GOOGLE_CLOUD_PROJECT") or "mastermechanical"
+        if not _SAFE_PROJECT_ID.fullmatch(project):
+            raise ValueError(f"Refusing unsafe GOOGLE_CLOUD_PROJECT: {project!r}")
         client = bigquery.Client(project=project)
-        query = f"""
-        SELECT c.id AS customer_id, j.id AS job_id
-        FROM `{project}.dev_Master_Mechanical.customers` AS c
-        JOIN `{project}.dev_Master_Mechanical.jobs` AS j ON j.customer.id = c.id
-        WHERE c.id IS NOT NULL AND j.id IS NOT NULL
-        LIMIT 1
-        """
+        query = (
+            "SELECT c.id AS customer_id, j.id AS job_id "
+            f"FROM `{project}.dev_Master_Mechanical.customers` AS c "
+            f"JOIN `{project}.dev_Master_Mechanical.jobs` AS j ON j.customer.id = c.id "
+            "WHERE c.id IS NOT NULL AND j.id IS NOT NULL "
+            "LIMIT 1"
+        )
         rows = list(client.query(query).result())
         if not rows:
             print("BigQuery: no sample customer/job rows found.")

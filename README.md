@@ -158,6 +158,8 @@ The root [**Dockerfile**](Dockerfile) runs the **AG-UI FastAPI** app (`uvicorn â
 ## Tests
 
 ```bash
+uv run ruff check .
+uv run mypy src
 uv run pytest tests/ -v
 ```
 
