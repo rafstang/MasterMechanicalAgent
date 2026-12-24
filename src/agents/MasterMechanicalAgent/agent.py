@@ -31,6 +31,9 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.load_artifacts_tool import load_artifacts_tool
 from google.genai.errors import APIError as GenaiAPIError
 
+from src.agents.MasterMechanicalAgent.analytics.forecast_tool import (
+    FORECAST_DEMAND_TOOL,
+)
 from src.agents.MasterMechanicalAgent.bigquery_config import (
     BIGQUERY_DATASET_ID,
     BIGQUERY_DATASET_REF,
@@ -217,6 +220,13 @@ acknowledge the correction.
 - `sync_metadata` — pipeline status per upstream table: `table_name`, `last_sync_timestamp` (TIMESTAMP),
   `last_sync_status`, `records_synced`, `records_skipped`, `sync_duration_seconds`, `error_message`.
   Use for “when was X last synced?”, load health, or recent sync errors—not for customer AR math.
+
+**Demand and cash-flow forecasts:** When the user asks what job volume, revenue, or receivables
+collections will look like over the next few weeks, call `forecast_demand`. Pass `metric` as
+`job_volume`, `revenue_usd`, or `receivables_collected_usd`, and `horizon_weeks` from 1 to 12
+(default 4). Report the point forecast together with the 80% and 95% prediction intervals, the
+rolling-origin backtest versus the seasonal-naive baseline, and every caveat the tool returns.
+Do not invent tighter intervals than the tool provides.
 
 **Receivables / business-focused queries:**
 - Primary AR signal on the job: `jobs.outstanding_balance` and `jobs.total_amount`.
@@ -620,6 +630,7 @@ root_agent = LlmAgent(
         bigquery_toolset,
         load_artifacts_tool,
         SummarizeSpreadsheetTool(),
+        FORECAST_DEMAND_TOOL,
         AgentTool(hcp_records_agent, skip_summarization=False),
     ],
     before_model_callback=_before_model_callback,

@@ -28,6 +28,8 @@ Configure via environment variables or a `.env` file in `src/agents/MasterMechan
 | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | Required for the Gemini model. The agent also checks `GOOGLE_GENAI_API_KEY` and copies it to `GOOGLE_API_KEY` if set. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a GCP service account key JSON for BigQuery. If unset, application default credentials are used. |
 | `GOOGLE_CLOUD_PROJECT` | Optional. GCP project id for BigQuery tools (default `mastermechanical`). |
+| `ANALYTICS_DATA_SOURCE` | Optional. `bigquery` (default) or `fixture` to run `forecast_demand` against the synthetic HVAC fixtures with no GCP credentials. |
+| `ANALYTICS_FIXTURE_DIR` | Optional. Override directory for fixture analytics when `ANALYTICS_DATA_SOURCE=fixture`. |
 | `AGENT_MODEL` | Optional. Gemini model id for the root agent and HouseCall Pro subagent (default `gemini-3.1-flash-lite-preview`). |
 | `AGENT_TIMEZONE` | Optional. IANA timezone for the **current date/time** line appended to agent instructions (default `America/Phoenix`). Example: `UTC`. |
 | `MASTER_MECHANICAL_OWNER_EMAIL` | Optional. If set to the signed-in user’s email (AG-UI / Auth.js), the assistant uses owner-oriented framing; if unset, no account is treated as the owner. |
