@@ -54,6 +54,11 @@ def _load_credentials() -> Credentials:
     return application_default_credentials
 
 
+def get_bigquery_credentials() -> Credentials:
+    """Public lazy accessor used by analytics data sources."""
+    return _load_credentials()
+
+
 def _credentials_config() -> BigQueryCredentialsConfig:
     """Return a cached credentials config, loading credentials on first use."""
     global _credentials_config_cache

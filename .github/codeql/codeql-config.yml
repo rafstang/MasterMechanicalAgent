@@ -1,0 +1,6 @@
+name: CodeQL config
+
+# The synthetic fixture generator writes invented emails and phone numbers
+# into offline test data. Those values are not real customer records.
+paths-ignore:
+  - tests/fixtures/synthetic_hvac/generate.py
