@@ -1,0 +1,32 @@
+{
+  "synthetic": true,
+  "pii": false,
+  "seed": 42,
+  "generator": "tests/fixtures/synthetic_hvac/generate.py",
+  "dataset": "dev_Master_Mechanical",
+  "amounts_unit": "cents",
+  "timezone": "America/Phoenix",
+  "date_range": {
+    "start": "2024-01-01",
+    "end": "2026-12-20"
+  },
+  "promo": {
+    "tag": "spring-ac-tuneup-2025",
+    "start": "2025-03-03",
+    "end": "2025-05-25",
+    "treated_job_type": "cooling_maintenance",
+    "control_job_type": "cooling_repair",
+    "volume_lift": 0.22
+  },
+  "row_counts": {
+    "customers": 48,
+    "jobs": 6013,
+    "job_invoices": 6013,
+    "job_appointments": 6013,
+    "employees": 9,
+    "tags": 7,
+    "checklists": 859,
+    "sync_metadata": 7
+  },
+  "notes": "Synthetic HVAC fixtures for offline analytics. No real Master Mechanical customer or employee records."
+}

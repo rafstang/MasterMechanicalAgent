@@ -1,0 +1,144 @@
+{
+  "dataset": "dev_Master_Mechanical",
+  "project": "mastermechanical",
+  "synthetic": true,
+  "notes": [
+    "Matches the agent.py cheat sheet for non-staging tables.",
+    "Money fields are cents, not dollars.",
+    "created_at / updated_at on customers, jobs, job_invoices, employees, tags are STRING."
+  ],
+  "tables": {
+    "customers": {
+      "id": "STRING",
+      "first_name": "STRING",
+      "last_name": "STRING",
+      "email": "STRING",
+      "company_name": "STRING",
+      "company_id": "STRING",
+      "company": "STRING",
+      "notifications_enabled": "BOOL",
+      "phones": {
+        "mobile_number": "STRING",
+        "home_number": "STRING",
+        "work_number": "STRING"
+      },
+      "lead_source": "STRING",
+      "notes": "STRING",
+      "created_at": "STRING",
+      "updated_at": "STRING",
+      "addresses": [
+        {
+          "id": "STRING",
+          "type": "STRING",
+          "street": "STRING",
+          "street_line_2": "STRING",
+          "city": "STRING",
+          "state": "STRING",
+          "zip": "STRING",
+          "country": "STRING"
+        }
+      ]
+    },
+    "jobs": {
+      "id": "STRING",
+      "invoice_number": "STRING",
+      "name": "STRING",
+      "description": "STRING",
+      "company_name": "STRING",
+      "company_id": "STRING",
+      "work_status": "STRING",
+      "total_amount": "FLOAT cents",
+      "outstanding_balance": "FLOAT cents",
+      "lead_source": "STRING",
+      "created_at": "STRING",
+      "updated_at": "STRING",
+      "original_estimate_id": "STRING",
+      "job_fields": {"job_type": "STRING", "business_unit": "STRING"},
+      "customer": {"id": "STRING"},
+      "address": {"id": "STRING"},
+      "notes": [{"id": "STRING", "content": "STRING"}],
+      "work_timestamps": {
+        "started_at": "STRING",
+        "completed_at": "STRING",
+        "on_my_way_at": "STRING"
+      },
+      "schedule": {
+        "scheduled_start": "STRING",
+        "scheduled_end": "STRING",
+        "arrival_window": "STRING",
+        "appointments": ["STRING"]
+      },
+      "assigned_employees": [{"id": "STRING"}],
+      "tags": ["STRING"]
+    },
+    "job_invoices": {
+      "id": "STRING",
+      "job_id": "STRING",
+      "invoice_number": "STRING",
+      "status": "STRING",
+      "total": "FLOAT cents",
+      "created_at": "STRING",
+      "updated_at": "STRING"
+    },
+    "job_appointments": {
+      "id": "STRING",
+      "job_id": "STRING",
+      "start_date": "DATE",
+      "start_time": "TIMESTAMP",
+      "end_time": "TIMESTAMP",
+      "anytime": "BOOL",
+      "arrival_window_minutes": "INTEGER",
+      "dispatched_employees_ids": ["STRING"]
+    },
+    "employees": {
+      "id": "STRING",
+      "first_name": "STRING",
+      "last_name": "STRING",
+      "name": "STRING",
+      "email": "STRING",
+      "mobile_number": "STRING",
+      "home_number": "STRING",
+      "office_number": "STRING",
+      "role": "STRING",
+      "active": "BOOL",
+      "created_at": "STRING",
+      "updated_at": "STRING"
+    },
+    "tags": {
+      "id": "STRING",
+      "name": "STRING",
+      "created_at": "STRING",
+      "updated_at": "STRING"
+    },
+    "checklists": {
+      "id": "STRING",
+      "title": "STRING",
+      "job_uuid": "STRING",
+      "estimate_uuid": "STRING",
+      "sections": [
+        {
+          "title": "STRING",
+          "items": [
+            {
+              "type": "STRING",
+              "title": "STRING",
+              "required": "BOOL",
+              "comment": "STRING",
+              "value": "STRING",
+              "order_index": "INTEGER"
+            }
+          ]
+        }
+      ]
+    },
+    "sync_metadata": {
+      "table_name": "STRING",
+      "last_sync_timestamp": "TIMESTAMP",
+      "last_sync_status": "STRING",
+      "records_synced": "INTEGER",
+      "records_skipped": "INTEGER",
+      "sync_duration_seconds": "FLOAT",
+      "error_message": "STRING"
+    }
+  }
+}
