@@ -163,6 +163,10 @@ uv run mypy src
 uv run pytest tests/ -v
 ```
 
+GitHub Actions runs the same checks on pull requests and on pushes to `develop` and `main`, without GCP credentials. Additional workflows run gitleaks, `pip-audit`, a frontend dependency audit, and CodeQL for Python and JavaScript/TypeScript.
+
+The frontend audit currently allows one documented high finding: [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) in Zod 3, pulled in by CopilotKit 1.x. Zod 4.6.6+ fixes the advisory, but forcing Zod 4 breaks the Next.js production build. Revisit when CopilotKit supports Zod 4.
+
 ## Deploy to Cloud Run
 
 There are two supported paths; both build container images in **Cloud Build** from the repo (no local Docker required).
