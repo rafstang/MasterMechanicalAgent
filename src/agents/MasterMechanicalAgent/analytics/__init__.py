@@ -5,6 +5,18 @@ from src.agents.MasterMechanicalAgent.analytics.data_source import (
     BigQueryAnalyticsDataSource,
     FixtureAnalyticsDataSource,
 )
+from src.agents.MasterMechanicalAgent.analytics.forecast_tool import (
+    forecast_demand,
+    get_analytics_data_source,
+    set_analytics_data_source,
+)
+from src.agents.MasterMechanicalAgent.analytics.forecasting import (
+    BacktestResult,
+    ForecastError,
+    ForecastResult,
+    backtest_weekly,
+    forecast_weekly,
+)
 from src.agents.MasterMechanicalAgent.analytics.sql_guard import (
     ALLOWED_TABLES,
     SqlGuardConfig,
@@ -19,11 +31,19 @@ from src.agents.MasterMechanicalAgent.analytics.sql_templates import (
 __all__ = [
     "ALLOWED_TABLES",
     "AnalyticsDataSource",
+    "BacktestResult",
     "BigQueryAnalyticsDataSource",
     "FixtureAnalyticsDataSource",
+    "ForecastError",
+    "ForecastResult",
     "SqlGuardConfig",
     "SqlGuardError",
     "TEMPLATE_SQL",
+    "backtest_weekly",
+    "forecast_demand",
+    "forecast_weekly",
+    "get_analytics_data_source",
     "guard_sql",
     "render_template",
+    "set_analytics_data_source",
 ]
