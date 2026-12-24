@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -39,6 +39,7 @@ from src.agents.MasterMechanicalAgent.bigquery_config import (
 )
 from src.agents.MasterMechanicalAgent.file_parsing import SummarizeSpreadsheetTool
 from src.agents.MasterMechanicalAgent.hcp.confirmation import validate_apply_allowed
+from src.agents.MasterMechanicalAgent.model_config import get_agent_model
 from src.agents.MasterMechanicalAgent.subagents.hcp_records_agent import hcp_records_agent
 
 logger = logging.getLogger(__name__)
@@ -367,7 +368,7 @@ def _genai_error_fields(error: BaseException) -> dict[str, Any]:
 
 
 def _utc_iso_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _set_run_status(
@@ -420,7 +421,7 @@ def _after_model_callback(
 def _before_tool_callback(
     tool: BaseTool, args: dict[str, object], tool_context: Context
 ) -> dict | None:
-    now = datetime.now(timezone.utc).timestamp()
+    now = datetime.now(UTC).timestamp()
     timer_map = tool_context.state.get(_STATUS_TIMERS_KEY, {})
     if not isinstance(timer_map, dict):
         timer_map = {}
@@ -453,7 +454,7 @@ def _after_tool_callback(
     del args
     del tool_response
     tool_name = getattr(tool, "name", tool.__class__.__name__)
-    now = datetime.now(timezone.utc).timestamp()
+    now = datetime.now(UTC).timestamp()
     elapsed_ms: int | None = None
     timer_map = tool_context.state.get(_STATUS_TIMERS_KEY, {})
     if isinstance(timer_map, dict):
@@ -528,10 +529,11 @@ def _on_model_error_callback(
 def _instruction_with_current_date() -> str:
     """Append real clock so the model does not rely on stale training cutoffs for 'today' / 'this year'."""
     tz_name = os.environ.get("AGENT_TIMEZONE", "America/Phoenix")
+    tz: tzinfo
     try:
         tz = ZoneInfo(tz_name)
     except Exception:
-        tz = timezone.utc
+        tz = UTC
         tz_name = "UTC"
     now = datetime.now(tz)
     clock = (
@@ -603,9 +605,9 @@ def _instruction_with_session_identity(ctx: ReadonlyContext) -> str:
 
 root_agent = LlmAgent(
     name="master_mechanical_agent",
-    # Intentional flash-lite model for cost/latency; lite models can emit function_call-only
-    # turns with empty assistant text in some ADK UIs — switch to a non-lite Flash if that occurs.
-    model="gemini-3.1-flash-lite-preview",
+    # Intentional flash-lite default for cost/latency; override with AGENT_MODEL.
+    # Lite models can emit function_call-only turns with empty assistant text in some ADK UIs.
+    model=get_agent_model(),
     description=(
         "HVAC and business assistant for Master Mechanical: technical HVAC help plus read-only "
         "BigQuery insights on customers, jobs, employees, and receivables (balances owed, past due) "

@@ -14,16 +14,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections.abc import Sequence
 
 from google.cloud import bigquery
 
 PROJECT_ID = "mastermechanical"
 DATASET_ID = "dev_Master_Mechanical"
+_SAFE_TABLE_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _is_staging_table(table_id: str) -> bool:
     return table_id.endswith("_staging")
+
+
+def _validated_table_id(table_id: str) -> str:
+    if not _SAFE_TABLE_ID.fullmatch(table_id):
+        raise SystemExit(f"Refusing unsafe table id: {table_id!r}")
+    return table_id
 
 
 def _field_lines(fields: Sequence[bigquery.SchemaField], indent: int = 0) -> list[str]:
@@ -67,16 +75,17 @@ def main() -> None:
     dataset_ref = f"{PROJECT_ID}.{DATASET_ID}"
 
     if args.tables:
-        table_ids = list(args.tables)
+        table_ids = [_validated_table_id(table_id) for table_id in args.tables]
     else:
         table_ids = [t.table_id for t in client.list_tables(dataset_ref)]
         if not args.include_staging:
             table_ids = [t for t in table_ids if not _is_staging_table(t)]
+        table_ids = [_validated_table_id(table_id) for table_id in table_ids]
 
     print(f"# BigQuery schema snapshot: `{dataset_ref}`\n")
     if not args.tables and not args.include_staging:
         print("_Excluding `*_staging` tables. Use `--include-staging` to list them._\n")
-    print(f"_Generated for pasting into agent instructions. Review before sharing._\n")
+    print("_Generated for pasting into agent instructions. Review before sharing._\n")
 
     for tid in sorted(table_ids):
         table = client.get_table(f"{dataset_ref}.{tid}")
@@ -88,8 +97,13 @@ def main() -> None:
         if args.no_samples:
             continue
 
-        q = f"SELECT * FROM `{dataset_ref}.{tid}` LIMIT {args.max_rows}"
-        job = client.query(q)
+        q = f"SELECT * FROM `{dataset_ref}.{tid}` LIMIT @max_rows"
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter("max_rows", "INT64", int(args.max_rows))
+            ]
+        )
+        job = client.query(q, job_config=job_config)
         rows = list(job.result())
         print(f"**Sample rows** (up to {args.max_rows}; may contain PII — redact before committing):\n")
         if not rows:

@@ -84,9 +84,8 @@ async def _extract_trusted_identity_headers(
             server[_http_header_to_state_key(name)] = value
 
     existing_state = input_data.state if isinstance(input_data.state, dict) else {}
-    existing_headers = (
-        existing_state.get("headers") if isinstance(existing_state.get("headers"), dict) else {}
-    )
+    raw_headers = existing_state.get("headers")
+    existing_headers = raw_headers if isinstance(raw_headers, dict) else {}
     rest = {k: v for k, v in existing_headers.items() if k not in _IDENTITY_STATE_KEYS}
     merged_headers = {**rest, **server}
     return {"headers": merged_headers}
@@ -119,7 +118,7 @@ async def ag_ui_invoker_guard(request: Request, call_next):
     """Require matching X-AG-UI-Token on POST when AG_UI_INVOKER_SECRET is set."""
     expected = os.getenv("AG_UI_INVOKER_SECRET")
     if expected and request.method == "POST":
-        got = request.headers.get("x-ag-ui-token")
+        got = request.headers.get("x-ag-ui-token") or ""
         try:
             ok = bool(got) and secrets.compare_digest(got, expected)
         except (TypeError, ValueError):

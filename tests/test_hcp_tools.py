@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from src.agents.MasterMechanicalAgent.hcp.confirmation import (
     PENDING_HCP_UPDATE_KEY,
+    audit_log_apply,
+    mask_email,
+    mask_token,
     store_pending_update,
     validate_apply_allowed,
 )
@@ -51,7 +54,7 @@ def test_validate_apply_requires_matching_token():
 
 def test_validate_apply_rejects_expired_pending():
     ctx = _FakeToolContext({"user_email": "tech@example.com"})
-    expired = datetime.now(timezone.utc) - timedelta(minutes=1)
+    expired = datetime.now(UTC) - timedelta(minutes=1)
     ctx.state[PENDING_HCP_UPDATE_KEY] = {
         "token": "tok",
         "resource_type": "job",
@@ -123,3 +126,36 @@ async def test_hcp_apply_update_fails_without_pending():
     ctx = _FakeToolContext({"user_email": "tech@example.com"})
     result = await hcp_apply_update("missing", ctx)  # type: ignore[arg-type]
     assert "No pending" in result
+
+
+def test_mask_email_redacts_local_part():
+    assert mask_email("tech@example.com") == "***@example.com"
+    assert mask_email("  Owner.Name@Company.Example  ") == "***@Company.Example"
+    assert mask_email("") == "***"
+    assert mask_email("not-an-email") == "***"
+
+
+def test_mask_token_keeps_last_four_characters():
+    assert mask_token("abcd1234-efgh-5678") == "****5678"
+    assert mask_token("tok") == "****"
+    assert mask_token("") == "****"
+
+
+def test_audit_log_apply_masks_email_and_token(caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        audit_log_apply(
+            user_email="tech@example.com",
+            resource_type="job",
+            resource_id="job-1",
+            fields_changed=["notes"],
+            confirmation_token="secret-token-wxyz",
+        )
+
+    joined = " ".join(record.getMessage() for record in caplog.records)
+    assert "tech@example.com" not in joined
+    assert "secret-token-wxyz" not in joined
+    assert "***@example.com" in joined
+    assert "****wxyz" in joined
+    assert "job-1" in joined

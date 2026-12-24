@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from google.adk.tools.tool_context import ToolContext
@@ -18,7 +18,7 @@ PENDING_TTL = timedelta(minutes=10)
 
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _parse_iso(value: str) -> datetime | None:
@@ -27,7 +27,7 @@ def _parse_iso(value: str) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
+        return parsed.replace(tzinfo=UTC)
     return parsed
 
 
@@ -80,7 +80,12 @@ def load_pending_update(tool_context: ToolContext) -> dict[str, Any] | None:
 
 
 def clear_pending_update(tool_context: ToolContext) -> None:
-    tool_context.state.pop(PENDING_HCP_UPDATE_KEY, None)
+    state = tool_context.state
+    if isinstance(state, dict):
+        state.pop(PENDING_HCP_UPDATE_KEY, None)
+        return
+    # ADK State supports get/set but not pop/delete.
+    state[PENDING_HCP_UPDATE_KEY] = None
 
 
 def validate_apply_allowed(
@@ -123,22 +128,46 @@ def validate_apply_allowed(
     return pending
 
 
+def mask_email(email: str) -> str:
+    """Redact the local part of an email, keeping the domain for diagnostics."""
+    value = str(email or "").strip()
+    if not value:
+        return "***"
+    if "@" not in value:
+        return "***"
+    _, _, domain = value.partition("@")
+    domain = domain.strip()
+    if not domain:
+        return "***"
+    return f"***@{domain}"
+
+
+def mask_token(token: str) -> str:
+    """Keep only the last four characters of a confirmation token."""
+    value = str(token or "").strip()
+    if not value:
+        return "****"
+    if len(value) <= 4:
+        return "****"
+    return f"****{value[-4:]}"
+
+
 def audit_log_apply(
-  *,
-  user_email: str,
-  resource_type: str,
-  resource_id: str,
-  fields_changed: list[str],
-  confirmation_token: str,
+    *,
+    user_email: str,
+    resource_type: str,
+    resource_id: str,
+    fields_changed: list[str],
+    confirmation_token: str,
 ) -> None:
     logger.info(
         "hcp_update_applied user_email=%s resource_type=%s resource_id=%s "
         "fields=%s token=%s",
-        user_email,
+        mask_email(user_email),
         resource_type,
         resource_id,
         ",".join(fields_changed),
-        confirmation_token,
+        mask_token(confirmation_token),
     )
 
 

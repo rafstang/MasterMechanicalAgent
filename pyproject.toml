@@ -5,9 +5,9 @@ description = "Google ADK HVAC assistant with BigQuery for Master Mechanical."
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "google-adk>=1.15.1",
+    "google-adk>=1.28.1,<2",
     "httpx>=0.27.0",
-    "python-dotenv>=1.0.0",
+    "python-dotenv>=1.2.2",
     "ag-ui-adk>=0.6.5",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
@@ -19,6 +19,8 @@ dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
     "ruff>=0.8.0",
+    "mypy>=1.14.0",
+    "pip-audit>=2.7.0",
 ]
 
 [tool.uv]
@@ -31,9 +33,28 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff.lint]
-select = ["E", "F", "I"]
+select = ["E", "F", "I", "B", "UP", "SIM", "S"]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/agents/MasterMechanicalAgent/agent.py" = ["E402", "I001"]
-"tests/**" = ["I001"]
+# E402/I001: dotenv must load before ADK imports. S608: instruction text embeds
+# example SQL with a constant dataset ref; it is not executed as a query.
+"src/agents/MasterMechanicalAgent/agent.py" = ["E402", "I001", "S608"]
+# S101: pytest asserts. S106: dummy confirmation tokens in unit tests.
+"tests/**" = ["I001", "S101", "S106"]
+# S608: table/project identifiers are validated before interpolation.
+# S603/S607: audit helper invokes npm audit. S608: validated SQL identifiers.
+"scripts/**" = ["S603", "S607", "S608"]
+
+[tool.mypy]
+python_version = "3.14"
+files = ["src"]
+mypy_path = "."
+explicit_package_bases = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+show_error_codes = true
+pretty = true

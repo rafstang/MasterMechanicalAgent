@@ -9,6 +9,7 @@ from src.agents.MasterMechanicalAgent.bigquery_config import (
     hcp_lookup_bigquery_toolset,
 )
 from src.agents.MasterMechanicalAgent.hcp.tools import HCP_TOOLS
+from src.agents.MasterMechanicalAgent.model_config import get_agent_model
 
 _HCP_INSTRUCTION = f"""
 You are the Master Mechanical **HouseCall Pro records** specialist. Field technicians use you to
@@ -51,7 +52,7 @@ Do not use `customers.company_name` (that is the HVAC business name).
 
 hcp_records_agent = LlmAgent(
     name="hcp_records_agent",
-    model="gemini-3.1-flash-lite-preview",
+    model=get_agent_model(),
     description=(
         "Looks up and safely updates HouseCall Pro customer and job records with allowlisted fields "
         "and mandatory user confirmation before every write."
