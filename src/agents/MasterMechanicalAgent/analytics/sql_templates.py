@@ -87,6 +87,58 @@ ORDER BY week_start
 LIMIT 500
 """.strip()
 
+WEEKLY_JOB_VOLUME_BY_TAG_SQL = f"""
+SELECT
+  DATE_TRUNC(DATE(TIMESTAMP(j.created_at)), WEEK(MONDAY)) AS week_start,
+  COUNT(*) AS job_count
+FROM {_JOBS} AS j
+WHERE DATE(TIMESTAMP(j.created_at)) >= @start_date
+  AND DATE(TIMESTAMP(j.created_at)) < @end_date
+  AND @cohort_tag IN UNNEST(j.tags)
+GROUP BY week_start
+ORDER BY week_start
+LIMIT 500
+""".strip()
+
+WEEKLY_REVENUE_BY_TAG_SQL = f"""
+SELECT
+  DATE_TRUNC(DATE(TIMESTAMP(j.created_at)), WEEK(MONDAY)) AS week_start,
+  ROUND(SUM(j.total_amount) / 100, 2) AS revenue_dollars
+FROM {_JOBS} AS j
+WHERE DATE(TIMESTAMP(j.created_at)) >= @start_date
+  AND DATE(TIMESTAMP(j.created_at)) < @end_date
+  AND @cohort_tag IN UNNEST(j.tags)
+GROUP BY week_start
+ORDER BY week_start
+LIMIT 500
+""".strip()
+
+WEEKLY_JOB_VOLUME_BY_JOB_TYPE_SQL = f"""
+SELECT
+  DATE_TRUNC(DATE(TIMESTAMP(j.created_at)), WEEK(MONDAY)) AS week_start,
+  COUNT(*) AS job_count
+FROM {_JOBS} AS j
+WHERE DATE(TIMESTAMP(j.created_at)) >= @start_date
+  AND DATE(TIMESTAMP(j.created_at)) < @end_date
+  AND j.job_fields.job_type = @job_type
+GROUP BY week_start
+ORDER BY week_start
+LIMIT 500
+""".strip()
+
+WEEKLY_REVENUE_BY_JOB_TYPE_SQL = f"""
+SELECT
+  DATE_TRUNC(DATE(TIMESTAMP(j.created_at)), WEEK(MONDAY)) AS week_start,
+  ROUND(SUM(j.total_amount) / 100, 2) AS revenue_dollars
+FROM {_JOBS} AS j
+WHERE DATE(TIMESTAMP(j.created_at)) >= @start_date
+  AND DATE(TIMESTAMP(j.created_at)) < @end_date
+  AND j.job_fields.job_type = @job_type
+GROUP BY week_start
+ORDER BY week_start
+LIMIT 500
+""".strip()
+
 TECHNICIAN_TURNAROUND_SQL = f"""
 SELECT
   ae.id AS technician_id,
@@ -112,6 +164,10 @@ TEMPLATE_SQL = {
     "weekly_revenue": WEEKLY_REVENUE_SQL,
     "weekly_receivables": WEEKLY_RECEIVABLES_SQL,
     "technician_turnaround": TECHNICIAN_TURNAROUND_SQL,
+    "weekly_job_volume_by_tag": WEEKLY_JOB_VOLUME_BY_TAG_SQL,
+    "weekly_revenue_by_tag": WEEKLY_REVENUE_BY_TAG_SQL,
+    "weekly_job_volume_by_job_type": WEEKLY_JOB_VOLUME_BY_JOB_TYPE_SQL,
+    "weekly_revenue_by_job_type": WEEKLY_REVENUE_BY_JOB_TYPE_SQL,
 }
 
 PII_COLUMNS = frozenset(
