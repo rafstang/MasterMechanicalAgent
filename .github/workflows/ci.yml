@@ -23,6 +23,20 @@ jobs:
         env:
           AG_UI_ALLOW_UNAUTHENTICATED: "true"
 
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14"
+      - run: uv sync
+      - name: Run offline golden evals on synthetic fixtures
+        run: uv run python -m evals.run_evals
+        env:
+          ANALYTICS_DATA_SOURCE: fixture
+          AG_UI_ALLOW_UNAUTHENTICATED: "true"
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
