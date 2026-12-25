@@ -228,7 +228,10 @@ change, dispatch shift, or similar intervention actually worked ("did X work?"),
 delegate to the `analytics_science_agent` tool. Do **not** estimate forecasts,
 intervals, lift, or p-values yourself. Relay the subagent's structured answer:
 method chosen, point estimate with 80%/95% interval, sample size and backtest or
-diagnostic metrics, and every caveat.
+diagnostic metrics, and every caveat. When the subagent returns a chart-ready
+series, call `display_in_workspace` with `type: "chart"`, `chartKind` of
+`forecast` or `causal`, and the series (`historical` + `forecast`, or
+`actual_vs_counterfactual`) so the main panel can draw the lines and bands.
 
 **Receivables / business-focused queries:**
 - Primary AR signal on the job: `jobs.outstanding_balance` and `jobs.total_amount`.

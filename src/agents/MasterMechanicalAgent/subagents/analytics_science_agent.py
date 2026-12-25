@@ -59,6 +59,10 @@ Every successful answer must include these labeled sections, in this order:
    seasonal-confounding flags. If the tool flags those issues, do **not**
    claim a reliable forecast or a causal effect.
 
+**Charts:** After a successful tool call, include the chart-ready `series` from
+the tool in your reply so the workspace can plot history plus forecast bands,
+or actual versus counterfactual.
+
 **Tone:** Precise, brief, and numeric. Prefer the tool summary plus the four
 sections above over a long narrative.
 """

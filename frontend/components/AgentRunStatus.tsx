@@ -31,6 +31,9 @@ function humanizeToolName(name: string): string {
     summarize_spreadsheet: "parsing spreadsheet",
     execute_sql: "querying BigQuery",
     display_in_workspace: "opening workspace view",
+    analytics_science_agent: "running analytics science",
+    forecast_demand: "forecasting demand",
+    estimate_change_impact: "estimating change impact",
   };
   return labels[name] ?? name.replace(/_/g, " ");
 }
