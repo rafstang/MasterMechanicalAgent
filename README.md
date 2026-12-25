@@ -2,9 +2,30 @@
 
 HVAC expert agent built with [Google ADK](https://github.com/google/adk-python) and BigQuery. Answers user questions about HVAC topics and can query Customer, Job, and Employee data in BigQuery (project `mastermechanical`, dataset `dev_Master_Mechanical`).
 
+## What this demonstrates
+
+This repository is a portfolio build of a production-shaped analytics agent:
+
+- **Governed SQL.** Analytics queries go through a read-only allowlist (`sql_guard.py`) and aggregate templates that return no customer or employee PII.
+- **Deterministic forecasting and causal inference.** `analytics_science_agent` must call `forecast_demand` and `estimate_change_impact`; the model is not allowed to invent intervals, lift, or p-values.
+- **Offline CI eval harness.** [`evals/`](evals/) grades method selection, 80%/95% interval ordering, short-history and placebo caveats, and PII safety on synthetic fixtures with zero GCP credentials.
+- **Security CI.** Pull requests run Ruff (including Bandit-style rules), mypy, pytest, gitleaks, `pip-audit`, a frontend dependency audit, and CodeQL.
+
 The agent emphasizes clear summaries and receivables-style questions (balances owed, past due). BigQuery usage is documented in [`src/agents/MasterMechanicalAgent/agent.py`](src/agents/MasterMechanicalAgent/agent.py): table names (`customers`, `jobs`, `job_invoices`, `job_appointments`, `employees`, `tags`, `checklists`), joins (including `employees` for technician names and contact info from job/appointment IDs), and receivables fields (`outstanding_balance`, invoice `status`, etc.), with `get_table_info` as a fallback if live metadata differs.
 
-Analytics tools (`forecast_demand`, `estimate_change_impact`) read weekly aggregates through `AnalyticsDataSource`. Set `ANALYTICS_DATA_SOURCE=fixture` to run them against the synthetic HVAC fixtures with no GCP credentials. `estimate_change_impact` uses interrupted time series for a single before/after series and difference-in-differences when treated and control tags or job types are provided; it returns an effect estimate, 95% confidence interval, p-value, pre-trend and placebo diagnostics, assumptions, and caveats.
+The root agent delegates forecasting, trend/uncertainty, and "did this change work?" questions to **`analytics_science_agent`**. That subagent owns `forecast_demand` and `estimate_change_impact`, which read weekly aggregates through `AnalyticsDataSource`. Set `ANALYTICS_DATA_SOURCE=fixture` to run them against the synthetic HVAC fixtures with no GCP credentials. `estimate_change_impact` uses interrupted time series for a single before/after series and difference-in-differences when treated and control tags or job types are provided; it returns an effect estimate, 95% confidence interval, p-value, pre-trend and placebo diagnostics, assumptions, and caveats. Successful series can be pinned in the CopilotKit workspace as SVG forecast-band or actual-versus-counterfactual charts.
+
+### Offline eval and backtest metrics
+
+CI runs `uv run python -m evals.run_evals` against [`evals/golden_cases.json`](evals/golden_cases.json) and requires a **100%** pass rate. The suite covers seasonal forecasts, ITS and DiD, short-history and small-sample caveats, a flagged in-time placebo, SQL-guard rejects, and fixture PII scans. The optional LLM-as-a-judge step is skipped when `GOOGLE_API_KEY` is unset.
+
+Rolling-origin backtests on the synthetic HVAC fixtures (4-week horizon):
+
+| Metric | Model MAPE | Naive MAPE | MAPE reduction | Model sMAPE | Naive sMAPE | 80% coverage | 95% coverage |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| job_volume | 0.106 | 0.147 | 27.6% | 0.104 | 0.157 | 0.83 | 0.96 |
+| revenue_usd | 0.300 | 0.362 | 17.0% | 0.267 | 0.351 | 0.80 | 0.97 |
+| receivables_collected_usd | 0.313 | 0.412 | 24.2% | 0.284 | 0.396 | 0.77 | 0.93 |
 
 ## Prerequisites
 
@@ -32,7 +53,7 @@ Configure via environment variables or a `.env` file in `src/agents/MasterMechan
 | `GOOGLE_CLOUD_PROJECT` | Optional. GCP project id for BigQuery tools (default `mastermechanical`). |
 | `ANALYTICS_DATA_SOURCE` | Optional. `bigquery` (default) or `fixture` to run `forecast_demand` and `estimate_change_impact` against the synthetic HVAC fixtures with no GCP credentials. |
 | `ANALYTICS_FIXTURE_DIR` | Optional. Override directory for fixture analytics when `ANALYTICS_DATA_SOURCE=fixture`. |
-| `AGENT_MODEL` | Optional. Gemini model id for the root agent and HouseCall Pro subagent (default `gemini-3.1-flash-lite-preview`). |
+| `AGENT_MODEL` | Optional. Gemini model id for the root agent, analytics science subagent, and HouseCall Pro subagent (default `gemini-3.1-flash-lite-preview`). |
 | `AGENT_TIMEZONE` | Optional. IANA timezone for the **current date/time** line appended to agent instructions (default `America/Phoenix`). Example: `UTC`. |
 | `MASTER_MECHANICAL_OWNER_EMAIL` | Optional. If set to the signed-in userâ€™s email (AG-UI / Auth.js), the assistant uses owner-oriented framing; if unset, no account is treated as the owner. |
 | `HOUSECALL_PRO_API_KEY` | Required for **HouseCall Pro record updates** (field technicians updating customer/job info). MAX-plan API key; kept server-side only. BigQuery reads work without it. |
@@ -165,9 +186,10 @@ The root [**Dockerfile**](Dockerfile) runs the **AG-UI FastAPI** app (`uvicorn â
 uv run ruff check .
 uv run mypy src
 uv run pytest tests/ -v
+uv run python -m evals.run_evals
 ```
 
-GitHub Actions runs the same checks on pull requests and on pushes to `develop` and `main`, without GCP credentials. Additional workflows run gitleaks, `pip-audit`, a frontend dependency audit, and CodeQL for Python and JavaScript/TypeScript.
+GitHub Actions runs the same checks on pull requests and on pushes to `develop` and `main`, without GCP credentials. The CI workflow also runs the offline golden evals and fails if the pass rate drops below the suite threshold. Additional workflows run gitleaks, `pip-audit`, a frontend dependency audit, and CodeQL for Python and JavaScript/TypeScript.
 
 The frontend audit currently allows one documented high finding: [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) in Zod 3, pulled in by CopilotKit 1.x. Zod 4.6.6+ fixes the advisory, but forcing Zod 4 breaks the Next.js production build. Revisit when CopilotKit supports Zod 4.
 

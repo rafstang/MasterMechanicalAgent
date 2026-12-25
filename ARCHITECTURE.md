@@ -14,7 +14,7 @@ There are **three ways** to run the agent:
 | ADK API server | `uv run adk api_server src/agents/MasterMechanicalAgent` | HTTP API for integrations / Cloud Run-style serving |
 | Custom UI | FastAPI **AG-UI** (`ag_ui_app.py`) + **Next.js** (CopilotKit) | Production-style chat with Google sign-in and per-user sessions |
 
-The **canonical agent definition** is a single `LlmAgent` instance (`root_agent`) in [`src/agents/MasterMechanicalAgent/agent.py`](src/agents/MasterMechanicalAgent/agent.py). It delegates HouseCall Pro record updates to **`hcp_records_agent`** via ADK `AgentTool`. The FastAPI app wraps that same object for the CopilotKit path.
+The **canonical agent definition** is a single `LlmAgent` instance (`root_agent`) in [`src/agents/MasterMechanicalAgent/agent.py`](src/agents/MasterMechanicalAgent/agent.py). It delegates forecasting and causal questions to **`analytics_science_agent`** and HouseCall Pro record updates to **`hcp_records_agent`** via ADK `AgentTool`. The FastAPI app wraps that same object for the CopilotKit path.
 
 ---
 
@@ -35,8 +35,10 @@ flowchart TB
 
   subgraph python["Python runtime"]
     Agent["LlmAgent\nroot_agent"]
+    AnalyticsAgent["analytics_science_agent\n(subagent)"]
     HCPAgent["hcp_records_agent\n(subagent)"]
     BQTools["BigQueryToolset\nread-only"]
+    AnalyticsTools["forecast_demand +\nestimate_change_impact"]
     HCPTools["HCP tools\nallowlisted writes"]
     AGUI["FastAPI + ag_ui_adk\nag_ui_app.py"]
     ADKRuntime["ADK web / api_server"]
@@ -52,7 +54,9 @@ flowchart TB
   AGUI --> Agent
   Agent --> Gemini
   Agent --> BQTools
+  Agent -->|"AgentTool"| AnalyticsAgent
   Agent -->|"AgentTool"| HCPAgent
+  AnalyticsAgent --> AnalyticsTools
   HCPAgent --> BQTools
   HCPAgent --> HCPTools
   HCPTools --> HCPAPI
@@ -116,10 +120,14 @@ src/agents/
     ├── hcp/                 # HouseCall Pro client, allowlists, confirmation, tools
     ├── analytics/           # SQL guard, data sources, forecasts, causal impact, ADK tools
     └── subagents/
-        └── hcp_records_agent.py  # field-tech customer/job update specialist
+        ├── analytics_science_agent.py  # forecasts, uncertainty, and causal impact
+        └── hcp_records_agent.py        # field-tech customer/job update specialist
+
+evals/                     # golden questions, deterministic graders, CI pass-rate gate
 ```
 
-- **`agent.py`**: Defines `root_agent` — model from `AGENT_MODEL` (default `gemini-3.1-flash-lite-preview`, intentional flash-lite for cost/latency; see README if tool UI shows empty text), **`BigQueryToolset`** with **`WriteMode.BLOCKED`** (credentials loaded lazily on first BigQuery use), **`load_artifacts`**, **`summarize_spreadsheet`**, **`forecast_demand`**, **`estimate_change_impact`**, **`AgentTool(hcp_records_agent)`**, filtered BigQuery tools, and lifecycle callbacks that maintain **`run_status`** in session state for UI feedback.
+- **`agent.py`**: Defines `root_agent` — model from `AGENT_MODEL` (default `gemini-3.1-flash-lite-preview`, intentional flash-lite for cost/latency; see README if tool UI shows empty text), **`BigQueryToolset`** with **`WriteMode.BLOCKED`** (credentials loaded lazily on first BigQuery use), **`load_artifacts`**, **`summarize_spreadsheet`**, **`AgentTool(analytics_science_agent)`**, **`AgentTool(hcp_records_agent)`**, filtered BigQuery tools, and lifecycle callbacks that maintain **`run_status`** in session state for UI feedback.
+- **`analytics_science_agent`**: Owns `forecast_demand` and `estimate_change_impact`. Instructions require deterministic tool math and a four-part contract: method chosen, point estimate with 80%/95% interval, sample size and backtest or diagnostic metrics, and explicit caveats.
 - **`ag_ui_app.py`**: Wraps `root_agent` in an ADK **`App`** with **`SaveFilesAsArtifactsPlugin`**, then **`ADKAgent.from_app`** with in-memory ADK services, streaming options, and FastAPI endpoint registration via **`add_adk_fastapi_endpoint`**.
 
 ---
@@ -130,7 +138,7 @@ src/agents/
 - **Access pattern**: ADK’s BigQuery integration; credentials via **`GOOGLE_APPLICATION_CREDENTIALS`** (service account JSON) or **Application Default Credentials** (e.g. Cloud Run service account).
 - **Write policy**: `BigQueryToolConfig(write_mode=WriteMode.BLOCKED)` — tools are read-only from the agent’s perspective.
 - **Domain tables** (non-exhaustive; see `agent.py` for the instruction cheat sheet): `customers`, `jobs`, `job_invoices`, `job_appointments`, `employees`, `tags`, `checklists`, `sync_metadata`. Staging tables (`*_staging`) are instructed to be ignored unless explicitly requested.
-- **Analytics layer** ([`src/agents/MasterMechanicalAgent/analytics/`](src/agents/MasterMechanicalAgent/analytics/)): `sql_guard.py` enforces SELECT/WITH-only queries against the allowlisted production tables, rejects staging tables and DML/DDL, and applies LIMIT plus `maximum_bytes_billed` caps. `sql_templates.py` holds parameterized aggregate queries (weekly job volume, revenue in dollars, receivables aging, technician turnaround) that return no PII columns. `data_source.py` exposes one `AnalyticsDataSource` interface with `BigQueryAnalyticsDataSource` (lazy credentials from `bigquery_config.py`) and `FixtureAnalyticsDataSource` (deterministic aggregates from [`tests/fixtures/synthetic_hvac/`](tests/fixtures/synthetic_hvac/) with zero GCP credentials). `forecasting.py` fits a weekly linear-trend plus 52-week Fourier model and returns 80%/95% prediction intervals, rolling-origin MAPE/sMAPE, and skill versus a seasonal-naive baseline. `forecast_tool.py` exposes `forecast_demand` to the ADK agent. `causal.py` estimates interrupted time series and difference-in-differences effects with HAC or bootstrap intervals, pre-trend checks, in-time placebos, and small-sample caveats. `causal_tool.py` exposes `estimate_change_impact`; set `ANALYTICS_DATA_SOURCE=fixture` to run the analytics tools offline.
+- **Analytics layer** ([`src/agents/MasterMechanicalAgent/analytics/`](src/agents/MasterMechanicalAgent/analytics/)): `sql_guard.py` enforces SELECT/WITH-only queries against the allowlisted production tables, rejects staging tables and DML/DDL, and applies LIMIT plus `maximum_bytes_billed` caps. `sql_templates.py` holds parameterized aggregate queries (weekly job volume, revenue in dollars, receivables aging, technician turnaround) that return no PII columns. `data_source.py` exposes one `AnalyticsDataSource` interface with `BigQueryAnalyticsDataSource` (lazy credentials from `bigquery_config.py`) and `FixtureAnalyticsDataSource` (deterministic aggregates from [`tests/fixtures/synthetic_hvac/`](tests/fixtures/synthetic_hvac/) with zero GCP credentials). `forecasting.py` fits a weekly linear-trend plus 52-week Fourier model and returns 80%/95% prediction intervals, rolling-origin MAPE/sMAPE, and skill versus a seasonal-naive baseline. `forecast_tool.py` exposes `forecast_demand` to the ADK agent. `causal.py` estimates interrupted time series and difference-in-differences effects with HAC or bootstrap intervals, pre-trend checks, in-time placebos, and small-sample caveats. `causal_tool.py` exposes `estimate_change_impact`; set `ANALYTICS_DATA_SOURCE=fixture` to run the analytics tools offline. Offline CI evals in [`evals/`](evals/) invoke those tools on `FixtureAnalyticsDataSource` and grade method selection, interval ordering, caveat emission, and PII safety.
 
 **Supporting script**: [`scripts/export_bigquery_schema_for_agent.py`](scripts/export_bigquery_schema_for_agent.py) can dump schema (and optional samples) to Markdown to refresh documentation or prompt context.
 
@@ -175,7 +183,7 @@ Set `HOUSECALL_PRO_API_KEY` on the Python backend. See [`README.md`](README.md) 
 |------|------|
 | [`frontend/app/page.tsx`](frontend/app/page.tsx) | CopilotKit sidebar, Google sign-in gate, workspace panel |
 | [`frontend/components/ResizableCopilotSidebar.tsx`](frontend/components/ResizableCopilotSidebar.tsx) | Drag-resizable sidebar width + file attachments |
-| [`frontend/components/workspace/`](frontend/components/workspace/) | Main workspace (welcome cards, tables, document preview) |
+| [`frontend/components/workspace/`](frontend/components/workspace/) | Main workspace (welcome cards, tables, SVG charts in `ChartView.tsx`, document preview) |
 | [`frontend/app/api/copilotkit/route.ts`](frontend/app/api/copilotkit/route.ts) | Server-side proxy to AG-UI backend with identity headers + invoker token |
 | [`frontend/auth.ts`](frontend/auth.ts) | Auth.js / Google provider configuration |
 | [`frontend/components/*`](frontend/components/) | Sidebar header and run status display |
@@ -192,7 +200,7 @@ The chat panel width is controlled via CSS variable `--mm-sidebar-width` (defaul
 
 ### Workspace panel
 
-The main content area shows welcome suggestion cards or content pinned via the `display_in_workspace` frontend tool (tables with CSV export, document preview).
+The main content area shows welcome suggestion cards or content pinned via the `display_in_workspace` frontend tool (tables with CSV export, SVG forecast or counterfactual charts, document preview). `ChartView.tsx` draws history, forecast lines, and shaded 80%/95% prediction bands, or actual versus counterfactual for causal impact, without a charting npm dependency.
 
 Environment variables for the frontend and AG-UI URL are documented in [`README.md`](README.md).
 
@@ -221,8 +229,8 @@ flowchart LR
 
 ## Testing and quality gates
 
-- **Python**: [`tests/test_agent.py`](tests/test_agent.py), [`tests/test_file_parsing.py`](tests/test_file_parsing.py), [`tests/test_ag_ui_app.py`](tests/test_ag_ui_app.py), [`tests/test_multimodal_messages.py`](tests/test_multimodal_messages.py), [`tests/test_hcp_allowlist.py`](tests/test_hcp_allowlist.py), [`tests/test_hcp_tools.py`](tests/test_hcp_tools.py), [`tests/test_hcp_subagent.py`](tests/test_hcp_subagent.py), [`tests/test_sql_guard.py`](tests/test_sql_guard.py), [`tests/test_analytics_data_layer.py`](tests/test_analytics_data_layer.py), [`tests/test_forecasting.py`](tests/test_forecasting.py), [`tests/test_causal.py`](tests/test_causal.py) — agent configuration, attachment parsing, AG-UI identity/invoker middleware, multimodal message shapes, model error callbacks, HouseCall Pro allowlist/confirmation wiring, the governed analytics data layer, seasonal demand forecasts with backtesting, and causal impact estimates with uncertainty caveats.
-- **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `ruff`, `mypy`, `pytest`, and frontend `lint` + `build`. Security workflows add gitleaks, dependency audits, and CodeQL.
+- **Python**: [`tests/test_agent.py`](tests/test_agent.py), [`tests/test_file_parsing.py`](tests/test_file_parsing.py), [`tests/test_ag_ui_app.py`](tests/test_ag_ui_app.py), [`tests/test_multimodal_messages.py`](tests/test_multimodal_messages.py), [`tests/test_hcp_allowlist.py`](tests/test_hcp_allowlist.py), [`tests/test_hcp_tools.py`](tests/test_hcp_tools.py), [`tests/test_hcp_subagent.py`](tests/test_hcp_subagent.py), [`tests/test_analytics_subagent.py`](tests/test_analytics_subagent.py), [`tests/test_sql_guard.py`](tests/test_sql_guard.py), [`tests/test_analytics_data_layer.py`](tests/test_analytics_data_layer.py), [`tests/test_forecasting.py`](tests/test_forecasting.py), [`tests/test_causal.py`](tests/test_causal.py), [`tests/test_eval_harness.py`](tests/test_eval_harness.py) — agent configuration, attachment parsing, AG-UI identity/invoker middleware, multimodal message shapes, model error callbacks, HouseCall Pro and analytics subagent wiring, the governed analytics data layer, seasonal demand forecasts with backtesting, causal impact estimates with uncertainty caveats, and the offline eval harness.
+- **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `ruff`, `mypy`, `pytest`, offline golden evals (`python -m evals.run_evals`), and frontend `lint` + `build`. Security workflows add gitleaks, dependency audits, and CodeQL.
 - **E2E UI**: Documented in [`.cursor/rules/playwright-mcp-testing.mdc`](.cursor/rules/playwright-mcp-testing.mdc) — browser verification via Playwright MCP (not an npm Playwright suite in-repo by default).
 
 Environment variables are documented in [`README.md`](README.md) and [`.env.example`](.env.example).
