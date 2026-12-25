@@ -7,11 +7,13 @@ from typing import TYPE_CHECKING
 
 import google.auth
 from google.adk.agents.readonly_context import ReadonlyContext
+from google.adk.integrations.bigquery.bigquery_credentials import (
+    BigQueryCredentialsConfig,
+)
+from google.adk.integrations.bigquery.bigquery_toolset import BigQueryToolset
+from google.adk.integrations.bigquery.config import BigQueryToolConfig, WriteMode
 from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
-from google.adk.tools.bigquery.bigquery_credentials import BigQueryCredentialsConfig
-from google.adk.tools.bigquery.bigquery_toolset import BigQueryToolset
-from google.adk.tools.bigquery.config import BigQueryToolConfig, WriteMode
 
 if TYPE_CHECKING:
     from google.auth.credentials import Credentials

@@ -211,7 +211,8 @@ Environment variables for the frontend and AG-UI URL are documented in [`README.
 - **AG-UI backend image**: Root [`Dockerfile`](Dockerfile) runs **uvicorn** on `ag_ui_app:app` (Cloud Run default port **8080**).
 - **Alternative image**: [`Dockerfile.adk-web`](Dockerfile.adk-web) for the legacy ADK built-in web UI.
 - **Frontend image**: [`frontend/Dockerfile`](frontend/Dockerfile) for the Next.js app.
-- **Scripts**: [`scripts/deploy-copilotkit-cloud-run.sh`](scripts/deploy-copilotkit-cloud-run.sh) deploys backend + frontend; [`scripts/deploy.sh`](scripts/deploy.sh) supports a single IAP-protected AG-UI service (see README).
+- **GitHub Actions CD**: [`.github/workflows/deploy-cloud-run.yml`](.github/workflows/deploy-cloud-run.yml) builds both images, scans them with Trivy, and deploys to Cloud Run with Workload Identity Federation. Setup is in [`docs/deployment.md`](docs/deployment.md).
+- **Scripts (fallback)**: [`scripts/deploy-copilotkit-cloud-run.sh`](scripts/deploy-copilotkit-cloud-run.sh) deploys backend + frontend; [`scripts/deploy.sh`](scripts/deploy.sh) supports a single IAP-protected AG-UI service (see README).
 
 ```mermaid
 flowchart LR
@@ -230,7 +231,7 @@ flowchart LR
 ## Testing and quality gates
 
 - **Python**: [`tests/test_agent.py`](tests/test_agent.py), [`tests/test_file_parsing.py`](tests/test_file_parsing.py), [`tests/test_ag_ui_app.py`](tests/test_ag_ui_app.py), [`tests/test_multimodal_messages.py`](tests/test_multimodal_messages.py), [`tests/test_hcp_allowlist.py`](tests/test_hcp_allowlist.py), [`tests/test_hcp_tools.py`](tests/test_hcp_tools.py), [`tests/test_hcp_subagent.py`](tests/test_hcp_subagent.py), [`tests/test_analytics_subagent.py`](tests/test_analytics_subagent.py), [`tests/test_sql_guard.py`](tests/test_sql_guard.py), [`tests/test_analytics_data_layer.py`](tests/test_analytics_data_layer.py), [`tests/test_forecasting.py`](tests/test_forecasting.py), [`tests/test_causal.py`](tests/test_causal.py), [`tests/test_eval_harness.py`](tests/test_eval_harness.py) — agent configuration, attachment parsing, AG-UI identity/invoker middleware, multimodal message shapes, model error callbacks, HouseCall Pro and analytics subagent wiring, the governed analytics data layer, seasonal demand forecasts with backtesting, causal impact estimates with uncertainty caveats, and the offline eval harness.
-- **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `ruff`, `mypy`, `pytest`, offline golden evals (`python -m evals.run_evals`), and frontend `lint` + `build`. Security workflows add gitleaks, dependency audits, and CodeQL.
+- **CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `ruff`, `mypy`, `pytest`, offline golden evals (`python -m evals.run_evals`), and frontend `lint` + `build`. Security workflows add gitleaks, dependency audits, hadolint Dockerfile checks, and CodeQL.
 - **E2E UI**: Documented in [`.cursor/rules/playwright-mcp-testing.mdc`](.cursor/rules/playwright-mcp-testing.mdc) — browser verification via Playwright MCP (not an npm Playwright suite in-repo by default).
 
 Environment variables are documented in [`README.md`](README.md) and [`.env.example`](.env.example).
@@ -254,4 +255,5 @@ Environment variables are documented in [`README.md`](README.md) and [`.env.exam
 ## Related documentation
 
 - [`README.md`](README.md) — setup, env vars, run commands, Cloud Run and OAuth notes
+- [`docs/deployment.md`](docs/deployment.md) — Workload Identity Federation, GitHub Environments, and Cloud Run CD
 - [`.cursor/rules/project-conventions.mdc`](.cursor/rules/project-conventions.mdc) — Python version, `uv`, package layout

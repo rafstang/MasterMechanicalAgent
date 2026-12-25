@@ -51,3 +51,16 @@ jobs:
         working-directory: frontend
       - name: Audit frontend dependencies
         run: python3 scripts/check_frontend_audit.py
+
+  docker-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install hadolint
+        env:
+          HADOLINT_VERSION: "2.14.0"
+        run: |
+          curl -sSL "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-x86_64" -o /tmp/hadolint
+          sudo install -m 0755 /tmp/hadolint /usr/local/bin/hadolint
+      - name: Lint Dockerfiles
+        run: hadolint Dockerfile Dockerfile.adk-web frontend/Dockerfile
