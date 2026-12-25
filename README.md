@@ -9,7 +9,8 @@ This repository is a portfolio build of a production-shaped analytics agent:
 - **Governed SQL.** Analytics queries go through a read-only allowlist (`sql_guard.py`) and aggregate templates that return no customer or employee PII.
 - **Deterministic forecasting and causal inference.** `analytics_science_agent` must call `forecast_demand` and `estimate_change_impact`; the model is not allowed to invent intervals, lift, or p-values.
 - **Offline CI eval harness.** [`evals/`](evals/) grades method selection, 80%/95% interval ordering, short-history and placebo caveats, and PII safety on synthetic fixtures with zero GCP credentials.
-- **Security CI.** Pull requests run Ruff (including Bandit-style rules), mypy, pytest, gitleaks, `pip-audit`, a frontend dependency audit, and CodeQL.
+- **Security CI.** Pull requests run Ruff (including Bandit-style rules), mypy, pytest, gitleaks, `pip-audit`, a frontend dependency audit, hadolint, and CodeQL.
+- **Cloud Run CD.** [`.github/workflows/deploy-cloud-run.yml`](.github/workflows/deploy-cloud-run.yml) deploys with keyless GCP OIDC and Trivy image scanning; setup is in [`docs/deployment.md`](docs/deployment.md).
 
 The agent emphasizes clear summaries and receivables-style questions (balances owed, past due). BigQuery usage is documented in [`src/agents/MasterMechanicalAgent/agent.py`](src/agents/MasterMechanicalAgent/agent.py): table names (`customers`, `jobs`, `job_invoices`, `job_appointments`, `employees`, `tags`, `checklists`), joins (including `employees` for technician names and contact info from job/appointment IDs), and receivables fields (`outstanding_balance`, invoice `status`, etc.), with `get_table_info` as a fallback if live metadata differs.
 
@@ -130,7 +131,7 @@ In [Google Cloud Console â†’ Credentials](https://console.cloud.google.com/apis/
 | `HOUSECALL_PRO_API_KEY` | Server-side only; required for HCP record updates (not for BigQuery reads) |
 | BigQuery IAM on runtime SA | Read-only data access (`WriteMode.BLOCKED` in code) |
 
-**Deploy scripts:** [`scripts/deploy-copilotkit-cloud-run.sh`](scripts/deploy-copilotkit-cloud-run.sh) deploys **public** Cloud Run invokers (use invoker secret). [`scripts/deploy.sh`](scripts/deploy.sh) deploys a **single IAP-protected** AG-UI service without public invoker.
+**Deploy:** GitHub Actions CD ([`docs/deployment.md`](docs/deployment.md)) uses keyless OIDC and Trivy image scanning. Fallback bash scripts: [`scripts/deploy-copilotkit-cloud-run.sh`](scripts/deploy-copilotkit-cloud-run.sh) deploys **public** Cloud Run invokers (use invoker secret). [`scripts/deploy.sh`](scripts/deploy.sh) deploys a **single IAP-protected** AG-UI service without public invoker.
 
 Do not expose the FastAPI AG-UI URL publicly without `AG_UI_INVOKER_SECRET` or IAP in front of it.
 
@@ -159,7 +160,7 @@ The root [**Dockerfile**](Dockerfile) runs the **AG-UI FastAPI** app (`uvicorn â
 
 1. **Secrets** (Secret Manager): ensure **`GOOGLE_API_KEY`** exists for Gemini (same secret the deploy scripts mount as `GOOGLE_GENAI_API_KEY`). **Production requires `AG_UI_INVOKER_SECRET`** on both Cloud Run services (create in Secret Manager or set as env vars). The Next.js service sends it to the Python service as `X-AG-UI-Token`.
 
-2. **Deploy** from the repo root with bash (Git Bash / WSL / Linux/macOS):
+2. **Deploy** with GitHub Actions after the one-time setup in [`docs/deployment.md`](docs/deployment.md), or from the repo root with bash (Git Bash / WSL / Linux/macOS):
 
    ```bash
    chmod +x scripts/deploy-copilotkit-cloud-run.sh
@@ -168,7 +169,7 @@ The root [**Dockerfile**](Dockerfile) runs the **AG-UI FastAPI** app (`uvicorn â
    ./scripts/deploy-copilotkit-cloud-run.sh
    ```
 
-   This builds from source in Cloud Build: backend uses the repo root; frontend uses [`frontend/Dockerfile`](frontend/Dockerfile) (`gcloud run deploy --source=./frontend`).
+   The bash script builds from source in Cloud Build: backend uses the repo root; frontend uses [`frontend/Dockerfile`](frontend/Dockerfile) (`gcloud run deploy --source=./frontend`). The GitHub Actions pipeline builds the same Dockerfiles, scans the images with Trivy, and deploys with Workload Identity Federation.
 
 3. **Configure the frontend service** in the Cloud Run console (or `gcloud run services update`):  
    `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, **`AUTH_URL`** = your frontend HTTPS URL, **`AG_UI_BACKEND_URL`** = backend URL with a trailing slash (from `gcloud run services describe` on the backend). If you use the invoker secret, set **`AG_UI_INVOKER_SECRET`** on both services.
@@ -189,17 +190,19 @@ uv run pytest tests/ -v
 uv run python -m evals.run_evals
 ```
 
-GitHub Actions runs the same checks on pull requests and on pushes to `develop` and `main`, without GCP credentials. The CI workflow also runs the offline golden evals and fails if the pass rate drops below the suite threshold. Additional workflows run gitleaks, `pip-audit`, a frontend dependency audit, and CodeQL for Python and JavaScript/TypeScript.
+GitHub Actions runs the same checks on pull requests and on pushes to `develop` and `main`, without GCP credentials. The CI workflow also runs the offline golden evals and fails if the pass rate drops below the suite threshold. Additional workflows run gitleaks, `pip-audit`, a frontend dependency audit, hadolint on the Dockerfiles, and CodeQL for Python and JavaScript/TypeScript.
 
 The frontend audit currently allows one documented high finding: [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) in Zod 3, pulled in by CopilotKit 1.x. Zod 4.6.6+ fixes the advisory, but forcing Zod 4 breaks the Next.js production build. Revisit when CopilotKit supports Zod 4.
 
 ## Deploy to Cloud Run
 
-There are two supported paths; both build container images in **Cloud Build** from the repo (no local Docker required).
+The recommended path is the GitHub Actions workflow [`.github/workflows/deploy-cloud-run.yml`](.github/workflows/deploy-cloud-run.yml): keyless **Workload Identity Federation (OIDC)**, **Trivy** scans that fail on CRITICAL CVEs, and a GitHub `production` environment you can protect with required reviewers. One-time `gcloud` setup is in [`docs/deployment.md`](docs/deployment.md). The workflow runs on pushes to `main` and on manual dispatch; it does not deploy from pull requests.
 
-| Goal | Script | What it deploys |
-|------|--------|-----------------|
-| **CopilotKit (Next.js + AG-UI)** | [`scripts/deploy-copilotkit-cloud-run.sh`](scripts/deploy-copilotkit-cloud-run.sh) | Backend from repo root [Dockerfile](Dockerfile) (`ag_ui_app`) + frontend from [`frontend/Dockerfile`](frontend/Dockerfile). See [Deploy CopilotKit UI to the web](#deploy-copilotkit-ui-to-the-web-cloud-run) above for env vars. |
+Until that pipeline is configured, the bash scripts remain the fallback. They build container images in **Cloud Build** from the repo (no local Docker required).
+
+| Goal | Path | What it deploys |
+|------|------|-----------------|
+| **CopilotKit (Next.js + AG-UI)** | GitHub Actions CD, or [`scripts/deploy-copilotkit-cloud-run.sh`](scripts/deploy-copilotkit-cloud-run.sh) | Backend from repo root [Dockerfile](Dockerfile) (`ag_ui_app`) + frontend from [`frontend/Dockerfile`](frontend/Dockerfile). See [Deploy CopilotKit UI to the web](#deploy-copilotkit-ui-to-the-web-cloud-run) above for env vars. |
 | **Single AG-UI service + IAP** | [`scripts/deploy.sh`](scripts/deploy.sh) | One Cloud Run service from the same root Dockerfile, **no** public invoker, [IAP](https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) enabled, Gemini key from Secret Manager `GOOGLE_API_KEY`. |
 
 Defaults and overrides are documented at the top of each script (`PROJECT_ID`, `REGION`, service names). Get a service URL after deploy:

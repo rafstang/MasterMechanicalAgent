@@ -1,0 +1,6 @@
+# DL3008: Debian package versions change with the base image; pin python/node tags instead.
+# DL3059: consecutive RUN layers in the Next.js image are intentional for readability.
+ignored:
+  - DL3008
+  - DL3059
+failure-threshold: warning
