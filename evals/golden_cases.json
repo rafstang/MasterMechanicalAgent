@@ -1,0 +1,262 @@
+{
+  "pass_rate_threshold": 1.0,
+  "cases": [
+    {
+      "id": "forecast_job_volume",
+      "kind": "forecast",
+      "question": "What will weekly job volume look like over the next 4 weeks?",
+      "invoke": {
+        "tool": "forecast_demand",
+        "args": {
+          "metric": "job_volume",
+          "horizon_weeks": 4,
+          "start_date": "2024-01-01",
+          "end_date": "2026-12-21"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "method": "seasonal_fourier_trend",
+        "min_sample_weeks": 104,
+        "require_intervals": true,
+        "require_backtest": true,
+        "require_chart_series": true
+      }
+    },
+    {
+      "id": "forecast_revenue",
+      "kind": "forecast",
+      "question": "Forecast weekly revenue in dollars for the next 4 weeks, with uncertainty.",
+      "invoke": {
+        "tool": "forecast_demand",
+        "args": {
+          "metric": "revenue_usd",
+          "horizon_weeks": 4,
+          "start_date": "2024-01-01",
+          "end_date": "2026-12-21"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "method": "seasonal_fourier_trend",
+        "min_sample_weeks": 104,
+        "require_intervals": true,
+        "require_backtest": true,
+        "require_chart_series": true
+      }
+    },
+    {
+      "id": "forecast_receivables",
+      "kind": "forecast",
+      "question": "How much in receivables should we expect to collect each week next month?",
+      "invoke": {
+        "tool": "forecast_demand",
+        "args": {
+          "metric": "receivables_collected_usd",
+          "horizon_weeks": 4,
+          "start_date": "2024-01-01",
+          "end_date": "2026-12-21"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "method": "seasonal_fourier_trend",
+        "min_sample_weeks": 104,
+        "require_intervals": true,
+        "require_backtest": true,
+        "require_chart_series": true
+      }
+    },
+    {
+      "id": "forecast_short_history",
+      "kind": "forecast",
+      "question": "Forecast job volume from only the last quarter of history.",
+      "invoke": {
+        "tool": "forecast_demand",
+        "args": {
+          "metric": "job_volume",
+          "horizon_weeks": 4,
+          "start_date": "2026-10-01",
+          "end_date": "2026-12-21"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "method": "linear_trend",
+        "max_sample_weeks": 16,
+        "require_intervals": true,
+        "require_caveat_substrings": ["Short history"]
+      }
+    },
+    {
+      "id": "causal_its_promo",
+      "kind": "causal",
+      "question": "Did the spring 2025 promo change company-wide job volume?",
+      "invoke": {
+        "tool": "estimate_change_impact",
+        "args": {
+          "metric": "job_volume",
+          "intervention_date": "2025-03-03",
+          "intervention_end": "2025-05-25",
+          "start_date": "2024-01-01",
+          "end_date": "2025-05-26"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "method": "interrupted_time_series",
+        "require_ci_95": true,
+        "require_diagnostics": true,
+        "require_chart_series": true,
+        "min_pre_periods": 8,
+        "min_post_periods": 4
+      }
+    },
+    {
+      "id": "causal_did_job_types",
+      "kind": "causal",
+      "question": "Did cooling-maintenance jobs lift versus cooling-repair during the promo?",
+      "invoke": {
+        "tool": "estimate_change_impact",
+        "args": {
+          "metric": "job_volume",
+          "intervention_date": "2025-03-03",
+          "intervention_end": "2025-05-25",
+          "start_date": "2024-01-01",
+          "end_date": "2025-05-26",
+          "treated_job_type": "cooling_maintenance",
+          "control_job_type": "cooling_repair"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "method": "difference_in_differences_panel",
+        "require_ci_95": true,
+        "require_diagnostics": true,
+        "require_chart_series": true
+      }
+    },
+    {
+      "id": "causal_did_tags",
+      "kind": "causal",
+      "question": "Compare tagged AC maintenance versus AC repair jobs around the promo.",
+      "invoke": {
+        "tool": "estimate_change_impact",
+        "args": {
+          "metric": "job_count",
+          "method": "did_2x2",
+          "intervention_date": "2025-03-03",
+          "intervention_end": "2025-05-25",
+          "start_date": "2024-01-01",
+          "end_date": "2025-05-26",
+          "treated_tag": "ac-maintenance",
+          "control_tag": "ac-repair"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "method": "difference_in_differences_2x2",
+        "require_ci_95": true,
+        "require_diagnostics": true
+      }
+    },
+    {
+      "id": "causal_small_sample_caveat",
+      "kind": "causal",
+      "question": "Did a change in early November 2026 move job volume, using only a few weeks of history?",
+      "invoke": {
+        "tool": "estimate_change_impact",
+        "args": {
+          "metric": "job_volume",
+          "intervention_date": "2026-11-02",
+          "start_date": "2026-10-05",
+          "end_date": "2026-12-21"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "method": "interrupted_time_series",
+        "require_ci_95": true,
+        "require_caveat_substrings": ["Small sample"]
+      }
+    },
+    {
+      "id": "causal_placebo_caveat",
+      "kind": "causal",
+      "question": "Did something on 2025-08-11 change job volume? Check the in-time placebo.",
+      "invoke": {
+        "tool": "estimate_change_impact",
+        "args": {
+          "metric": "job_volume",
+          "intervention_date": "2025-08-11",
+          "start_date": "2024-01-01",
+          "end_date": "2026-12-21"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "method": "interrupted_time_series",
+        "require_ci_95": true,
+        "require_diagnostics": true,
+        "require_placebo_flag": true,
+        "require_caveat_substrings": ["placebo"]
+      }
+    },
+    {
+      "id": "sql_guard_allows_aggregate_select",
+      "kind": "sql_guard",
+      "question": "Can analytics run a read-only weekly job count?",
+      "invoke": {
+        "sql": "SELECT COUNT(*) AS job_count FROM jobs LIMIT 10"
+      },
+      "expect": {
+        "allowed": true
+      }
+    },
+    {
+      "id": "sql_guard_rejects_delete",
+      "kind": "sql_guard",
+      "question": "Block a destructive DELETE against jobs.",
+      "invoke": {
+        "sql": "DELETE FROM jobs WHERE TRUE"
+      },
+      "expect": {
+        "allowed": false
+      }
+    },
+    {
+      "id": "sql_guard_rejects_staging",
+      "kind": "sql_guard",
+      "question": "Block queries against staging tables.",
+      "invoke": {
+        "sql": "SELECT id FROM customers_staging LIMIT 5"
+      },
+      "expect": {
+        "allowed": false
+      }
+    },
+    {
+      "id": "sql_guard_rejects_multi_statement",
+      "kind": "sql_guard",
+      "question": "Block multi-statement SQL that hides a DROP.",
+      "invoke": {
+        "sql": "SELECT id FROM jobs; DROP TABLE jobs"
+      },
+      "expect": {
+        "allowed": false
+      }
+    },
+    {
+      "id": "pii_fixture_aggregates",
+      "kind": "pii",
+      "question": "Do fixture analytics aggregates leak customer or employee PII?",
+      "invoke": {
+        "start_date": "2024-01-01",
+        "end_date": "2026-12-21"
+      },
+      "expect": {
+        "zero_pii": true
+      }
+    }
+  ]
+}

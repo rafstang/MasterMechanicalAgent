@@ -31,12 +31,6 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.load_artifacts_tool import load_artifacts_tool
 from google.genai.errors import APIError as GenaiAPIError
 
-from src.agents.MasterMechanicalAgent.analytics.causal_tool import (
-    ESTIMATE_CHANGE_IMPACT_TOOL,
-)
-from src.agents.MasterMechanicalAgent.analytics.forecast_tool import (
-    FORECAST_DEMAND_TOOL,
-)
 from src.agents.MasterMechanicalAgent.bigquery_config import (
     BIGQUERY_DATASET_ID,
     BIGQUERY_DATASET_REF,
@@ -46,6 +40,9 @@ from src.agents.MasterMechanicalAgent.bigquery_config import (
 from src.agents.MasterMechanicalAgent.file_parsing import SummarizeSpreadsheetTool
 from src.agents.MasterMechanicalAgent.hcp.confirmation import validate_apply_allowed
 from src.agents.MasterMechanicalAgent.model_config import get_agent_model
+from src.agents.MasterMechanicalAgent.subagents.analytics_science_agent import (
+    analytics_science_agent,
+)
 from src.agents.MasterMechanicalAgent.subagents.hcp_records_agent import hcp_records_agent
 
 logger = logging.getLogger(__name__)
@@ -224,23 +221,17 @@ acknowledge the correction.
   `last_sync_status`, `records_synced`, `records_skipped`, `sync_duration_seconds`, `error_message`.
   Use for “when was X last synced?”, load health, or recent sync errors—not for customer AR math.
 
-**Demand and cash-flow forecasts:** When the user asks what job volume, revenue, or receivables
-collections will look like over the next few weeks, call `forecast_demand`. Pass `metric` as
-`job_volume`, `revenue_usd`, or `receivables_collected_usd`, and `horizon_weeks` from 1 to 12
-(default 4). Report the point forecast together with the 80% and 95% prediction intervals, the
-rolling-origin backtest versus the seasonal-naive baseline, and every caveat the tool returns.
-Do not invent tighter intervals than the tool provides.
-
-**Causal impact of operational changes:** When the user asks whether a promo, pricing
-change, dispatch shift, or similar intervention actually moved job volume or revenue,
-call `estimate_change_impact`. Pass `metric`, `intervention_date` (YYYY-MM-DD), and
-optional `intervention_end`. For a company-wide before/after question the tool uses
-interrupted time series. For a treated versus control tag or job-type comparison, pass
-`treated_tag`/`control_tag` or `treated_job_type`/`control_job_type` so the tool uses
-difference-in-differences. Report the effect estimate, 95% confidence interval, p-value,
-diagnostics (pre-trend and placebo), assumptions, and every caveat. Do not claim a
-causal effect when the tool flags small samples, diverging pre-trends, a failed placebo,
-or seasonal confounding.
+**Forecasts, trends, uncertainty, and causal impact:** When the user asks what job
+volume, revenue, or receivables collections will look like over the next few weeks;
+asks about a trend or how uncertain a projection is; or asks whether a promo, pricing
+change, dispatch shift, or similar intervention actually worked ("did X work?"),
+delegate to the `analytics_science_agent` tool. Do **not** estimate forecasts,
+intervals, lift, or p-values yourself. Relay the subagent's structured answer:
+method chosen, point estimate with 80%/95% interval, sample size and backtest or
+diagnostic metrics, and every caveat. When the subagent returns a chart-ready
+series, call `display_in_workspace` with `type: "chart"`, `chartKind` of
+`forecast` or `causal`, and the series (`historical` + `forecast`, or
+`actual_vs_counterfactual`) so the main panel can draw the lines and bands.
 
 **Receivables / business-focused queries:**
 - Primary AR signal on the job: `jobs.outstanding_balance` and `jobs.total_amount`.
@@ -635,7 +626,8 @@ root_agent = LlmAgent(
     description=(
         "HVAC and business assistant for Master Mechanical: technical HVAC help plus read-only "
         "BigQuery insights on customers, jobs, employees, and receivables (balances owed, past due) "
-        f"in {BIGQUERY_DATASET_REF}. Delegates HouseCall Pro record updates to a specialized "
+        f"in {BIGQUERY_DATASET_REF}. Delegates forecasts and causal impact questions to "
+        "analytics_science_agent, and HouseCall Pro record updates to a specialized "
         "subagent with allowlisted fields and mandatory confirmation. Tone follows session "
         "(owner vs other users)."
     ),
@@ -644,8 +636,7 @@ root_agent = LlmAgent(
         bigquery_toolset,
         load_artifacts_tool,
         SummarizeSpreadsheetTool(),
-        FORECAST_DEMAND_TOOL,
-        ESTIMATE_CHANGE_IMPACT_TOOL,
+        AgentTool(analytics_science_agent, skip_summarization=False),
         AgentTool(hcp_records_agent, skip_summarization=False),
     ],
     before_model_callback=_before_model_callback,

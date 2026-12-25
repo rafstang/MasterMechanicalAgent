@@ -17,7 +17,31 @@ export type WorkspaceDocumentContent = {
   filename?: string;
 };
 
-export type WorkspaceContent = WorkspaceTableContent | WorkspaceDocumentContent | null;
+export type WorkspaceChartPoint = {
+  date: string;
+  actual?: number;
+  forecast?: number;
+  lo80?: number;
+  hi80?: number;
+  lo95?: number;
+  hi95?: number;
+  counterfactual?: number;
+  period?: string;
+};
+
+export type WorkspaceChartContent = {
+  type: "chart";
+  title: string;
+  chartKind: "forecast" | "causal";
+  yLabel?: string;
+  points: WorkspaceChartPoint[];
+};
+
+export type WorkspaceContent =
+  | WorkspaceTableContent
+  | WorkspaceDocumentContent
+  | WorkspaceChartContent
+  | null;
 
 type WorkspaceContextValue = {
   content: WorkspaceContent;
