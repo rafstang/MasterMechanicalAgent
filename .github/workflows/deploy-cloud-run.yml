@@ -1,0 +1,298 @@
+# Production Cloud Run CD for the AG-UI backend and Next.js frontend.
+# Runs on pushes to main and on workflow_dispatch. Does not run on pull requests.
+# Auth is keyless Workload Identity Federation (OIDC). No service-account JSON keys.
+
+name: Deploy Cloud Run
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target GitHub Environment / Cloud Run stack
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+        default: staging
+      dry_run:
+        description: Build and Trivy-scan images only; skip Artifact Registry push and Cloud Run deploy
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+  security-events: write
+
+concurrency:
+  group: deploy-cloud-run-${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+env:
+  BACKEND_IMAGE_LOCAL: mastermechanical-ag-ui
+  FRONTEND_IMAGE_LOCAL: mastermechanical-web
+
+jobs:
+  prepare:
+    name: Resolve deploy target
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.resolve.outputs.environment }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+      backend_service: ${{ steps.resolve.outputs.backend_service }}
+      frontend_service: ${{ steps.resolve.outputs.frontend_service }}
+    steps:
+      - name: Resolve environment, dry-run flag, and service names
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            environment="${INPUT_ENVIRONMENT}"
+            dry_run="${INPUT_DRY_RUN}"
+          else
+            environment="production"
+            dry_run="false"
+          fi
+          if [[ "${environment}" != "staging" && "${environment}" != "production" ]]; then
+            echo "Unsupported environment: ${environment}" >&2
+            exit 1
+          fi
+          if [[ "${environment}" == "staging" ]]; then
+            backend_service="mastermechanical-ag-ui-staging"
+            frontend_service="mastermechanical-web-staging"
+          else
+            backend_service="mastermechanical-ag-ui"
+            frontend_service="mastermechanical-web"
+          fi
+          {
+            echo "environment=${environment}"
+            echo "dry_run=${dry_run}"
+            echo "backend_service=${backend_service}"
+            echo "frontend_service=${frontend_service}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "environment=${environment} dry_run=${dry_run}"
+          echo "backend_service=${backend_service} frontend_service=${frontend_service}"
+
+  build-and-scan:
+    name: Build and Trivy-scan images
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build AG-UI backend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: ${{ env.BACKEND_IMAGE_LOCAL }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Next.js frontend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./frontend
+          file: frontend/Dockerfile
+          load: true
+          tags: ${{ env.FRONTEND_IMAGE_LOCAL }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy SARIF scan (backend)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.BACKEND_IMAGE_LOCAL }}:${{ github.sha }}
+          format: sarif
+          output: trivy-backend.sarif
+          exit-code: "0"
+          ignore-unfixed: false
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+
+      - name: Trivy SARIF scan (frontend)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.FRONTEND_IMAGE_LOCAL }}:${{ github.sha }}
+          format: sarif
+          output: trivy-frontend.sarif
+          exit-code: "0"
+          ignore-unfixed: false
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+
+      - name: Upload backend Trivy SARIF
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-backend.sarif
+          category: trivy-backend
+
+      - name: Upload frontend Trivy SARIF
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-frontend.sarif
+          category: trivy-frontend
+
+      - name: Fail on CRITICAL CVEs (backend)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.BACKEND_IMAGE_LOCAL }}:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          severity: CRITICAL
+
+      - name: Fail on CRITICAL CVEs (frontend)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.FRONTEND_IMAGE_LOCAL }}:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          severity: CRITICAL
+
+      - name: Save scanned images for deploy
+        if: needs.prepare.outputs.dry_run != 'true'
+        run: |
+          set -euo pipefail
+          docker save "${BACKEND_IMAGE_LOCAL}:${GITHUB_SHA}" | gzip -1 > backend-image.tar.gz
+          docker save "${FRONTEND_IMAGE_LOCAL}:${GITHUB_SHA}" | gzip -1 > frontend-image.tar.gz
+
+      - name: Upload scanned image artifacts
+        if: needs.prepare.outputs.dry_run != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-run-images-${{ github.sha }}
+          path: |
+            backend-image.tar.gz
+            frontend-image.tar.gz
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Dry-run complete
+        if: needs.prepare.outputs.dry_run == 'true'
+        run: echo "Dry run finished after image build and Trivy scan; skipping Cloud Run deploy."
+
+  deploy:
+    name: Deploy to Cloud Run
+    needs: [prepare, build-and-scan]
+    if: needs.prepare.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.prepare.outputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Require GCP Workload Identity variables
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT GCP_PROJECT_ID GCP_REGION; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing GitHub variable: ${name}" >&2
+              missing=1
+            fi
+          done
+          if [[ "${missing}" -ne 0 ]]; then
+            echo "Configure repository or environment variables as documented in docs/deployment.md." >&2
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud with OIDC
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Download scanned images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cloud-run-images-${{ github.sha }}
+
+      - name: Push scanned images to Artifact Registry
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          ARTIFACT_REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY || 'mastermechanical' }}
+        run: |
+          set -euo pipefail
+          gunzip -c backend-image.tar.gz | docker load
+          gunzip -c frontend-image.tar.gz | docker load
+          registry="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${ARTIFACT_REPOSITORY}"
+          gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+          docker tag "${BACKEND_IMAGE_LOCAL}:${GITHUB_SHA}" "${registry}/ag-ui:${GITHUB_SHA}"
+          docker tag "${FRONTEND_IMAGE_LOCAL}:${GITHUB_SHA}" "${registry}/web:${GITHUB_SHA}"
+          docker push "${registry}/ag-ui:${GITHUB_SHA}"
+          docker push "${registry}/web:${GITHUB_SHA}"
+          echo "BACKEND_IMAGE=${registry}/ag-ui:${GITHUB_SHA}" >> "${GITHUB_ENV}"
+          echo "FRONTEND_IMAGE=${registry}/web:${GITHUB_SHA}" >> "${GITHUB_ENV}"
+
+      - name: Deploy AG-UI backend
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          BACKEND_SERVICE: ${{ vars.BACKEND_SERVICE || needs.prepare.outputs.backend_service }}
+        run: |
+          set -euo pipefail
+          gcloud run deploy "${BACKEND_SERVICE}" \
+            --image="${BACKEND_IMAGE}" \
+            --region="${GCP_REGION}" \
+            --project="${GCP_PROJECT_ID}" \
+            --memory=1Gi \
+            --allow-unauthenticated \
+            --quiet
+          gcloud run services update "${BACKEND_SERVICE}" \
+            --region="${GCP_REGION}" \
+            --project="${GCP_PROJECT_ID}" \
+            --update-env-vars="GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID},GOOGLE_CLOUD_LOCATION=${GCP_REGION}" \
+            --update-secrets="GOOGLE_GENAI_API_KEY=GOOGLE_API_KEY:latest" \
+            --quiet
+
+      - name: Deploy Next.js frontend
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          FRONTEND_SERVICE: ${{ vars.FRONTEND_SERVICE || needs.prepare.outputs.frontend_service }}
+        run: |
+          set -euo pipefail
+          gcloud run deploy "${FRONTEND_SERVICE}" \
+            --image="${FRONTEND_IMAGE}" \
+            --region="${GCP_REGION}" \
+            --project="${GCP_PROJECT_ID}" \
+            --memory=512Mi \
+            --allow-unauthenticated \
+            --quiet
+
+      - name: Print service URLs
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          BACKEND_SERVICE: ${{ vars.BACKEND_SERVICE || needs.prepare.outputs.backend_service }}
+          FRONTEND_SERVICE: ${{ vars.FRONTEND_SERVICE || needs.prepare.outputs.frontend_service }}
+        run: |
+          set -euo pipefail
+          echo "Backend:  $(gcloud run services describe "${BACKEND_SERVICE}" --region="${GCP_REGION}" --project="${GCP_PROJECT_ID}" --format='value(status.url)')"
+          echo "Frontend: $(gcloud run services describe "${FRONTEND_SERVICE}" --region="${GCP_REGION}" --project="${GCP_PROJECT_ID}" --format='value(status.url)')"
