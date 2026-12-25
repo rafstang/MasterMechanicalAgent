@@ -4,6 +4,8 @@ HVAC expert agent built with [Google ADK](https://github.com/google/adk-python) 
 
 The agent emphasizes clear summaries and receivables-style questions (balances owed, past due). BigQuery usage is documented in [`src/agents/MasterMechanicalAgent/agent.py`](src/agents/MasterMechanicalAgent/agent.py): table names (`customers`, `jobs`, `job_invoices`, `job_appointments`, `employees`, `tags`, `checklists`), joins (including `employees` for technician names and contact info from job/appointment IDs), and receivables fields (`outstanding_balance`, invoice `status`, etc.), with `get_table_info` as a fallback if live metadata differs.
 
+Analytics tools (`forecast_demand`, `estimate_change_impact`) read weekly aggregates through `AnalyticsDataSource`. Set `ANALYTICS_DATA_SOURCE=fixture` to run them against the synthetic HVAC fixtures with no GCP credentials. `estimate_change_impact` uses interrupted time series for a single before/after series and difference-in-differences when treated and control tags or job types are provided; it returns an effect estimate, 95% confidence interval, p-value, pre-trend and placebo diagnostics, assumptions, and caveats.
+
 ## Prerequisites
 
 - **Python 3.14**
@@ -28,7 +30,7 @@ Configure via environment variables or a `.env` file in `src/agents/MasterMechan
 | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | Required for the Gemini model. The agent also checks `GOOGLE_GENAI_API_KEY` and copies it to `GOOGLE_API_KEY` if set. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a GCP service account key JSON for BigQuery. If unset, application default credentials are used. |
 | `GOOGLE_CLOUD_PROJECT` | Optional. GCP project id for BigQuery tools (default `mastermechanical`). |
-| `ANALYTICS_DATA_SOURCE` | Optional. `bigquery` (default) or `fixture` to run `forecast_demand` against the synthetic HVAC fixtures with no GCP credentials. |
+| `ANALYTICS_DATA_SOURCE` | Optional. `bigquery` (default) or `fixture` to run `forecast_demand` and `estimate_change_impact` against the synthetic HVAC fixtures with no GCP credentials. |
 | `ANALYTICS_FIXTURE_DIR` | Optional. Override directory for fixture analytics when `ANALYTICS_DATA_SOURCE=fixture`. |
 | `AGENT_MODEL` | Optional. Gemini model id for the root agent and HouseCall Pro subagent (default `gemini-3.1-flash-lite-preview`). |
 | `AGENT_TIMEZONE` | Optional. IANA timezone for the **current date/time** line appended to agent instructions (default `America/Phoenix`). Example: `UTC`. |

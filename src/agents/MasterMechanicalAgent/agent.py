@@ -31,6 +31,9 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.load_artifacts_tool import load_artifacts_tool
 from google.genai.errors import APIError as GenaiAPIError
 
+from src.agents.MasterMechanicalAgent.analytics.causal_tool import (
+    ESTIMATE_CHANGE_IMPACT_TOOL,
+)
 from src.agents.MasterMechanicalAgent.analytics.forecast_tool import (
     FORECAST_DEMAND_TOOL,
 )
@@ -227,6 +230,17 @@ collections will look like over the next few weeks, call `forecast_demand`. Pass
 (default 4). Report the point forecast together with the 80% and 95% prediction intervals, the
 rolling-origin backtest versus the seasonal-naive baseline, and every caveat the tool returns.
 Do not invent tighter intervals than the tool provides.
+
+**Causal impact of operational changes:** When the user asks whether a promo, pricing
+change, dispatch shift, or similar intervention actually moved job volume or revenue,
+call `estimate_change_impact`. Pass `metric`, `intervention_date` (YYYY-MM-DD), and
+optional `intervention_end`. For a company-wide before/after question the tool uses
+interrupted time series. For a treated versus control tag or job-type comparison, pass
+`treated_tag`/`control_tag` or `treated_job_type`/`control_job_type` so the tool uses
+difference-in-differences. Report the effect estimate, 95% confidence interval, p-value,
+diagnostics (pre-trend and placebo), assumptions, and every caveat. Do not claim a
+causal effect when the tool flags small samples, diverging pre-trends, a failed placebo,
+or seasonal confounding.
 
 **Receivables / business-focused queries:**
 - Primary AR signal on the job: `jobs.outstanding_balance` and `jobs.total_amount`.
@@ -631,6 +645,7 @@ root_agent = LlmAgent(
         load_artifacts_tool,
         SummarizeSpreadsheetTool(),
         FORECAST_DEMAND_TOOL,
+        ESTIMATE_CHANGE_IMPACT_TOOL,
         AgentTool(hcp_records_agent, skip_summarization=False),
     ],
     before_model_callback=_before_model_callback,

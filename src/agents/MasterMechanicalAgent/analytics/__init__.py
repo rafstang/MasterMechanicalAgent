@@ -1,5 +1,15 @@
 """Governed analytics data layer for Master Mechanical."""
 
+from src.agents.MasterMechanicalAgent.analytics.causal import (
+    CausalDiagnostics,
+    CausalError,
+    CausalResult,
+    estimate_did,
+    estimate_its,
+)
+from src.agents.MasterMechanicalAgent.analytics.causal_tool import (
+    estimate_change_impact,
+)
 from src.agents.MasterMechanicalAgent.analytics.data_source import (
     AnalyticsDataSource,
     BigQueryAnalyticsDataSource,
@@ -33,6 +43,9 @@ __all__ = [
     "AnalyticsDataSource",
     "BacktestResult",
     "BigQueryAnalyticsDataSource",
+    "CausalDiagnostics",
+    "CausalError",
+    "CausalResult",
     "FixtureAnalyticsDataSource",
     "ForecastError",
     "ForecastResult",
@@ -40,6 +53,9 @@ __all__ = [
     "SqlGuardError",
     "TEMPLATE_SQL",
     "backtest_weekly",
+    "estimate_change_impact",
+    "estimate_did",
+    "estimate_its",
     "forecast_demand",
     "forecast_weekly",
     "get_analytics_data_source",

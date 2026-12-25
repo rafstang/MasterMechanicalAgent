@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
@@ -45,6 +46,10 @@ TECHNICIAN_TURNAROUND_COLUMNS = (
     "completed_jobs",
     "avg_turnaround_minutes",
 )
+_COHORT_TOKEN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+ALLOWED_JOB_TYPES = frozenset(
+    {"cooling_repair", "cooling_maintenance", "heating", "install"}
+)
 
 
 class AnalyticsDataSource(Protocol):
@@ -69,6 +74,24 @@ class AnalyticsDataSource(Protocol):
         self, start_date: date, end_date: date
     ) -> list[dict[str, Any]]: ...
 
+    def weekly_job_volume_by_cohort(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        tag: str | None = None,
+        job_type: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+    def weekly_revenue_by_cohort(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        tag: str | None = None,
+        job_type: str | None = None,
+    ) -> list[dict[str, Any]]: ...
+
 
 def _parse_date(value: str) -> date:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
@@ -87,6 +110,40 @@ def _assert_no_pii(rows: Sequence[Mapping[str, Any]]) -> None:
         leaked = PII_COLUMNS.intersection(row)
         if leaked:
             raise ValueError(f"Aggregate result leaked PII columns: {sorted(leaked)}")
+
+
+def validate_cohort_filters(
+    tag: str | None = None, job_type: str | None = None
+) -> tuple[str | None, str | None]:
+    """Allow only simple tag / job-type tokens before they reach SQL or fixtures."""
+    clean_tag = None if tag is None or str(tag).strip() == "" else str(tag).strip().lower()
+    clean_type = (
+        None
+        if job_type is None or str(job_type).strip() == ""
+        else str(job_type).strip().lower()
+    )
+    if clean_tag is not None and not _COHORT_TOKEN.fullmatch(clean_tag):
+        raise ValueError(
+            "tag must be a short lowercase token of letters, digits, '_' or '-'"
+        )
+    if clean_type is not None and clean_type not in ALLOWED_JOB_TYPES:
+        allowed = ", ".join(sorted(ALLOWED_JOB_TYPES))
+        raise ValueError(f"job_type must be one of: {allowed}")
+    if clean_tag is None and clean_type is None:
+        raise ValueError("cohort queries require a tag or job_type")
+    if clean_tag is not None and clean_type is not None:
+        raise ValueError("pass either tag or job_type, not both")
+    return clean_tag, clean_type
+
+
+def _job_in_cohort(
+    job: Mapping[str, Any], tag: str | None, job_type: str | None
+) -> bool:
+    if tag is not None:
+        tags = [str(item).strip().lower() for item in (job.get("tags") or [])]
+        return tag in tags
+    fields = job.get("job_fields") or {}
+    return str(fields.get("job_type") or "").strip().lower() == job_type
 
 
 def _normalize_row(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -241,6 +298,52 @@ class FixtureAnalyticsDataSource:
         _assert_no_pii(rows)
         return rows
 
+    def weekly_job_volume_by_cohort(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        tag: str | None = None,
+        job_type: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clean_tag, clean_type = validate_cohort_filters(tag, job_type)
+        counts: dict[date, int] = defaultdict(int)
+        for job in self._jobs:
+            created = _parse_date(str(job["created_at"]))
+            if start_date <= created < end_date and _job_in_cohort(
+                job, clean_tag, clean_type
+            ):
+                counts[_week_start(created)] += 1
+        rows = [
+            {"week_start": week.isoformat(), "job_count": counts[week]}
+            for week in sorted(counts)
+        ]
+        _assert_no_pii(rows)
+        return rows
+
+    def weekly_revenue_by_cohort(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        tag: str | None = None,
+        job_type: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clean_tag, clean_type = validate_cohort_filters(tag, job_type)
+        totals: dict[date, float] = defaultdict(float)
+        for job in self._jobs:
+            created = _parse_date(str(job["created_at"]))
+            if start_date <= created < end_date and _job_in_cohort(
+                job, clean_tag, clean_type
+            ):
+                totals[_week_start(created)] += float(job["total_amount"])
+        rows = [
+            {"week_start": week.isoformat(), "revenue_dollars": _dollars(totals[week])}
+            for week in sorted(totals)
+        ]
+        _assert_no_pii(rows)
+        return rows
+
 
 class BigQueryAnalyticsDataSource:
     """Live BigQuery aggregates with SQL guard and bytes-billed enforcement."""
@@ -278,21 +381,28 @@ class BigQueryAnalyticsDataSource:
         self,
         sql: str,
         params: Mapping[str, str] | None = None,
+        param_types: Mapping[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         guarded = guard_sql(sql, self.guard_config)
-        job_config = self._job_config(guarded.maximum_bytes_billed, params or {})
+        job_config = self._job_config(
+            guarded.maximum_bytes_billed, params or {}, param_types or {}
+        )
         result = self._get_client().query(guarded.sql, job_config=job_config).result()
         rows = [_normalize_row(dict(row)) for row in result]
         _assert_no_pii(rows)
         return rows
 
     def _job_config(
-        self, maximum_bytes_billed: int, params: Mapping[str, str]
+        self,
+        maximum_bytes_billed: int,
+        params: Mapping[str, str],
+        param_types: Mapping[str, str] | None = None,
     ) -> Any:
         from google.cloud import bigquery
 
+        types = param_types or {}
         query_parameters = [
-            bigquery.ScalarQueryParameter(name, "DATE", value)
+            bigquery.ScalarQueryParameter(name, types.get(name, "DATE"), value)
             for name, value in params.items()
         ]
         return bigquery.QueryJobConfig(
@@ -335,3 +445,57 @@ class BigQueryAnalyticsDataSource:
             render_template("technician_turnaround"),
             template_query_params(start_date, end_date),
         )
+
+    def weekly_job_volume_by_cohort(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        tag: str | None = None,
+        job_type: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return self._cohort_weekly(
+            "job_volume", start_date, end_date, tag=tag, job_type=job_type
+        )
+
+    def weekly_revenue_by_cohort(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        tag: str | None = None,
+        job_type: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return self._cohort_weekly(
+            "revenue", start_date, end_date, tag=tag, job_type=job_type
+        )
+
+    def _cohort_weekly(
+        self,
+        kind: str,
+        start_date: date,
+        end_date: date,
+        *,
+        tag: str | None,
+        job_type: str | None,
+    ) -> list[dict[str, Any]]:
+        clean_tag, clean_type = validate_cohort_filters(tag, job_type)
+        params = template_query_params(start_date, end_date)
+        param_types = {"start_date": "DATE", "end_date": "DATE"}
+        if clean_tag is not None:
+            template = (
+                "weekly_job_volume_by_tag"
+                if kind == "job_volume"
+                else "weekly_revenue_by_tag"
+            )
+            params["cohort_tag"] = clean_tag
+            param_types["cohort_tag"] = "STRING"
+        else:
+            template = (
+                "weekly_job_volume_by_job_type"
+                if kind == "job_volume"
+                else "weekly_revenue_by_job_type"
+            )
+            params["job_type"] = str(clean_type)
+            param_types["job_type"] = "STRING"
+        return self.execute(render_template(template), params, param_types)
